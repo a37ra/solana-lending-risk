@@ -1,0 +1,19 @@
+[package]
+name = "solana-lending-risk"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Open-source CLI for Solana lending protocol risk monitoring, bad-debt detection, and collateral drawdown stress-testing."
+repository = "https://github.com/a37ra/solana-lending-risk"
+keywords = ["solana", "defi", "risk", "lending", "analytics"]
+categories = ["command-line-utilities", "cryptography::cryptocurrencies"]
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+bs58 = "0.5"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = { version = "2.10", features = ["json"] }
