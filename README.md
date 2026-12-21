@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-0D9468.svg?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Lib%20%2B%20CLI-7C3AED.svg?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Solana Mainnet](https://img.shields.io/badge/Solana-Mainnet%20Read--Only-0F766E.svg?style=flat-square)](https://solana.com/)
-[![Tests](https://img.shields.io/badge/cargo%20test-11%2F11%20passing-15803D.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/cargo%20test-12%2F12%20passing-15803D.svg?style=flat-square)](#testing)
 
 [Live Mainnet Snapshot](https://a37ra.github.io/solana-lending-risk/) &bull; [The Ecosystem Gap](#the-ecosystem-gap) &bull; [What Works Today vs. Roadmap](#what-works-today-vs-planned-roadmap) &bull; [Quickstart](#quickstart) &bull; [Rust Library](#rust-library-usage) &bull; [Mainnet Output](#live-mainnet-output)
 
@@ -46,7 +46,7 @@ Scope is strictly separated between what is verified in `v0.1.0` today and what 
   - `Obligation`: recomputes mark-to-market Health Factor & LTV from raw deposit/borrow slots (`borrow_factor_pct` enforced outside eMode and waived inside eMode), with explicit `ScanDiagnostics` counters (`res_decode_err`, `obl_decode_err`, `unknown_res_refs` -> `INCOMPLETE`, `stale_reserve_prices`).
 - **Independently Cross-Validated Against Kamino Official API:** Includes a self-contained real-mainnet binary golden-fixture test (`tests/golden_mainnet.rs`, run in CI) and a manual developer cross-check script (`scripts/verify_vs_kamino_api.py --stratified`). Across all 3 Kamino markets (`main`, `jlp`, `altcoin`, 89 reserves total, `res_decode_err=0`), HF matches Kamino's `refreshedStats` API within **`~0.1%` (`median <= 0.06%`)**, including stratified non-eMode positions with `borrow_factor_pct > 100` (`median dHF = 0.001%`, `median dAdjDebt = 0.001%`).
 - **Correlated Drawdown Stress-Tester (`--stress-drop`):** Scales non-stablecoin collateral and non-stablecoin debt together while holding `STABLE_MINTS` assets fixed at `$1.00` (keeping `JitoSOL/SOL` and `USDC/USDT` loops naturally hedged; stablecoin depeg scenarios are not modeled in `v0.1.0`), and reports lower-bound instant bad debt.
-- **Structured Exports:** Versioned `--json` (`schema_version 1.1.0`), `--csv`, and XSS-escaped standalone interactive HTML snapshot (`--html docs/index.html`).
+- **Structured Exports:** Versioned `--json` (`schema_version 1.2.0`, incl. 7-band HF debt histogram & Top-10 borrower concentration), `--csv`, and XSS-escaped self-contained HTML risk dashboard (`--html docs/index.html`, featuring an interactive SVG liquidation cliff curve, 7-band HF debt distribution histogram, primary-collateral cache age transparency banner, and Top-10 whale shock profile).
 
 ### Planned Roadmap (Not Yet Built)
 - **Milestone 1 (`v0.2.0`) - Cross-Protocol Engine & Contagion Map:** Full **Marginfi v2** binary decoder (`Bank` + `MarginfiAccount`), automatic discovery of all Kamino markets, cross-protocol wallet/collateral overlap summary, direct Pyth/Switchboard oracle staleness comparison, and automated verification script against official `klend` SDK.
@@ -102,7 +102,7 @@ cargo run --release -- --market jlp --stress-drop 10 --html docs/index.html
 | `--min-debt <USD>` | `100` | Minimum borrower debt in USD (filters dust) |
 | `--top <N>` | `10` | Number of highest-risk positions to display |
 | `--stress-drop <PCT>` | `10` | Correlated non-stablecoin drawdown shock in `%` |
-| `--json <PATH>` | *(none)* | Export full structured report (`schema_version 1.1.0`) as JSON |
+| `--json <PATH>` | *(none)* | Export full structured report (`schema_version 1.2.0`) as JSON |
 | `--csv <PATH>` | *(none)* | Export all evaluated positions as CSV |
 | `--html <PATH>` | *(none)* | Generate self-contained, XSS-escaped interactive HTML dashboard |
 
@@ -125,35 +125,44 @@ let (reserves, _decode_errs) = rpc.fetch_kamino_reserves(KaminoMarket::Jlp, now_
 
 ## Live Mainnet Output & Kamino API Cross-Validation
 
-Captured from Solana mainnet (`https://api.mainnet-beta.solana.com`, **2026-12-21 16:02:48 UTC**, Slot `484260216..484260239`, `Kamino JLP Market`, `--stress-drop 10`):
+Captured from Solana mainnet (`https://api.mainnet-beta.solana.com`, **2026-12-21 17:00:36 UTC**, Slot `484276290..484276311`, `Kamino JLP Market`, `--top 20 --stress-drop 10` - matching the live [`docs/index.html`](https://a37ra.github.io/solana-lending-risk/) snapshot):
 
 ```text
 [1] RESERVE UTILIZATION & LIQUIDITY (7 reserves)
 Asset           Price     Age   Available    Borrowed   Util%   LTV/LT Status
 ------------------------------------------------------------------------------------------
-USDC          $0.9998    196s      $2.58M     $13.48M   83.9%   0/0    OK
-USDT          $0.9989     94s     $153.4K      $1.46M   90.5%   0/0    HIGH_UTIL
-PYUSD         $0.9996   1018s       $1.2K      $1.09M   99.9%   0/0    STALE_RESERVE_PRICE
-USDG          $1.0000  16281s      $34.1K     $354.7K   91.2%   0/0    STALE_RESERVE_PRICE
-USD1          $0.9989    828s       $0.00       $2.3K  100.0%   0/0    ILLIQUID
-SOL          $57.6780    799s       $0.05       $0.00    0.0%   0/0    OK
-JLP           $3.2286    805s     $26.59M       $0.00    0.0%  84/85   STALE_RESERVE_PRICE
+USDC          $0.9998     73s      $1.49M     $13.48M   90.0%   0/0    HIGH_UTIL
+USDT          $0.9989    294s     $151.8K      $1.46M   90.6%   0/0    HIGH_UTIL
+PYUSD         $0.9997    389s      $22.1K      $1.07M   98.0%   0/0    CRITICAL_UTIL
+USDG          $1.0000  19749s      $22.5K     $354.7K   94.0%   0/0    STALE_RESERVE_PRICE
+USD1          $0.9988    641s       $0.00       $2.3K  100.0%   0/0    STALE_RESERVE_PRICE
+SOL          $57.7519    659s       $0.05       $0.00    0.0%   0/0    OK
+JLP           $3.2341    521s     $26.60M       $0.00    0.0%  84/85   STALE_RESERVE_PRICE
 
 [2] MARK-TO-MARKET RISK SUMMARY (min_debt >= $100)
-  Obligations scanned : 8846 total | 1803 active borrowers | 1444 dust borrowers (<$100)
-  Active collateral   : $24.07M | Active debt: $15.77M | Bad debt: $0.00 (0 pos)
-  Liquidatable (<1.00): 0 positions | $0.00
+  Obligations scanned : 8843 total | 1801 active borrowers | 1443 dust borrowers (<$100)
+  Active collateral   : $24.08M | Active debt: $15.75M | Top-10 borrowers: $6.47M (41.1%)
+  Bad debt            : $0.00 (0 pos) | Liquidatable (<1.00): 0 positions | $0.00
   Critical (1.00-1.05): 1 positions | $57.6K
-  Watch    (1.05-1.15): 893 positions | $6.07M
+  Watch    (1.05-1.15): 891 positions | $6.07M
   Scan diagnostics    : res_decode_err=0 | obl_decode_err=0 | unknown_res_refs=0 | stale_reserve_prices=4
+
+[3] TOP AT-RISK POSITIONS (HF < 1.15 ranked by severity & USD debt exposure)
+Obligation           HF    LTV%   Collateral         Debt    BadDebt Status
+--------------------------------------------------------------------------------------
+28VL7W..4LoE     1.0118   84.0%       $68.6K       $57.6K      $0.00 CRITICAL
+CwH2sk..EcLa     1.1277   75.4%       $1.52M       $1.14M      $0.00 WATCH
+Hv2e5k..hRM6     1.1403   74.5%       $1.52M       $1.13M      $0.00 WATCH
+HXc68b..GgKP     1.0977   77.4%      $537.5K      $416.2K      $0.00 WATCH
+6acrat..B48n     1.1169   76.1%      $250.4K      $190.6K      $0.00 WATCH
 
 [4] CORRELATED DRAWDOWN STRESS TEST (non-stablecoin shock: -10.0%)
   Drop%         At Risk   Newly <1.0   Debt at Risk   % Market     LB BadDebt
   ----------------------------------------------------------------------------
   -5.0                1            1         $57.6K       0.4%          $0.00
-  -10.0             807          807         $3.05M      19.3%          $0.00
-  -20.0            1102         1102         $8.45M      53.6%          $2.8K
-  -30.0            1419         1419        $12.44M      78.9%        $582.7K
+  -10.0             801          801         $2.96M      18.8%          $0.00
+  -20.0            1101         1101         $8.44M      53.6%          $2.7K
+  -30.0            1411         1411        $12.41M      78.8%        $571.2K
 ```
 
 ### Independent Cross-Validation vs. Kamino Official `refreshedStats` API
@@ -190,7 +199,7 @@ JLP Market  (15 live pos)      : median dHF=0.056% max dHF=0.057% | median dDebt
 cargo test
 ```
 
-**11 passing tests** (`10` unit & regression tests incl. `STABLE_MINTS` 32-byte pubkey validation + `1` golden integration test `tests/golden_mainnet.rs` decoding real Solana mainnet binary accounts from slot `484259686` and verifying against Kamino's official `refreshedStats` API).
+**12 passing tests** (`11` unit & regression tests incl. `STABLE_MINTS` 32-byte pubkey validation, HF histogram, and debt-at-risk sorting + `1` golden integration test `tests/golden_mainnet.rs` decoding real Solana mainnet binary accounts from slot `484259686` and verifying against Kamino's official `refreshedStats` API).
 
 ---
 

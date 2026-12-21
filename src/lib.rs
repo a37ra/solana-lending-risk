@@ -9,13 +9,14 @@ pub mod rpc;
 use serde::Serialize;
 
 use crate::kamino::{PositionRisk, ReserveMetrics};
-use crate::risk::{MarketSummary, StressTestResult};
+use crate::risk::{HfBucket, MarketSummary, StressTestResult};
 
 /// Full versioned risk snapshot produced by `solana-lending-risk`.
 #[derive(Debug, Clone, Serialize)]
 pub struct RiskReport {
     pub schema_version: &'static str,
     pub timestamp_utc: String,
+    pub timestamp_unix: u64,
     pub slot: u64,
     pub slot_end: u64,
     pub protocol: &'static str,
@@ -24,6 +25,7 @@ pub struct RiskReport {
     pub min_debt_usd: f64,
     pub reserves: Vec<ReserveMetrics>,
     pub summary: MarketSummary,
+    pub hf_histogram: Vec<HfBucket>,
     pub top_risky_positions: Vec<PositionRisk>,
     pub stress_test: StressTestResult,
     pub stress_ladder: Vec<StressTestResult>,

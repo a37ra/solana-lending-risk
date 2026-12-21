@@ -7,7 +7,10 @@ use std::path::PathBuf;
 
 use solana_lending_risk::export;
 use solana_lending_risk::kamino::{short_pubkey, KaminoMarket, PositionRisk, ReserveMetrics};
-use solana_lending_risk::risk::{run_stress_test, summarize_market, StressTestResult};
+use solana_lending_risk::risk::{
+    build_hf_histogram, run_stress_test, sort_positions_by_debt_at_risk, summarize_market,
+    StressTestResult,
+};
 use solana_lending_risk::rpc::SolanaRpcClient;
 use solana_lending_risk::RiskReport;
 
@@ -111,14 +114,16 @@ fn print_report(report: &RiskReport) {
         s.total_obligations, s.active_borrowers, s.dust_borrowers, report.min_debt_usd
     );
     println!(
-        "  Active collateral   : {} | Active debt: {} | Bad debt: {} ({} pos)",
+        "  Active collateral   : {} | Active debt: {} | Top-10 borrowers: {} ({:.1}%)",
         fmt_usd(s.total_collateral_usd),
         fmt_usd(s.total_borrowed_usd),
-        fmt_usd(s.bad_debt_usd),
-        s.bad_debt_count
+        fmt_usd(s.top10_debt_usd),
+        s.top10_debt_share_pct
     );
     println!(
-        "  Liquidatable (<1.00): {} positions | {}",
+        "  Bad debt            : {} ({} pos) | Liquidatable (<1.00): {} positions | {}",
+        fmt_usd(s.bad_debt_usd),
+        s.bad_debt_count,
         s.liquidatable_count,
         fmt_usd(s.liquidatable_debt_usd)
     );
@@ -153,7 +158,7 @@ fn print_report(report: &RiskReport) {
     }
 
     println!(
-        "\n[3] TOP-{} HIGHEST-RISK POSITIONS (klend fee-adjusted cToken, borrow_factor & eMode MTM)",
+        "\n[3] TOP-{} AT-RISK POSITIONS (HF < 1.15 ranked by severity & USD debt exposure)",
         report.top_risky_positions.len()
     );
     println!(
@@ -250,11 +255,8 @@ fn main() -> Result<()> {
     );
 
     live_positions.retain(|p| p.debt_usd >= cli.min_debt && p.unknown_reserve_refs == 0);
-    live_positions.sort_by(|a, b| {
-        a.health_factor
-            .partial_cmp(&b.health_factor)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let hf_histogram = build_hf_histogram(&live_positions, cli.min_debt);
+    sort_positions_by_debt_at_risk(&mut live_positions);
 
     let top_risky_positions: Vec<PositionRisk> = live_positions
         .iter()
@@ -276,9 +278,11 @@ fn main() -> Result<()> {
         .map(|d| run_stress_test(&live_positions, cli.min_debt, d))
         .collect();
 
+    let now_dt = Utc::now();
     let report = RiskReport {
-        schema_version: "1.1.0",
-        timestamp_utc: Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        schema_version: "1.2.0",
+        timestamp_utc: now_dt.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        timestamp_unix: now_dt.timestamp().max(0) as u64,
         slot,
         slot_end,
         protocol: "Kamino Lending v2",
@@ -287,6 +291,7 @@ fn main() -> Result<()> {
         min_debt_usd: cli.min_debt,
         reserves,
         summary,
+        hf_histogram,
         top_risky_positions,
         stress_test,
         stress_ladder,
@@ -611,5 +616,50 @@ mod tests {
             assert!(is_stable_mint(mint));
         }
         assert!(!is_stable_mint("So11111111111111111111111111111111111111112"));
+    }
+
+    #[test]
+    fn test_debt_at_risk_sorting_and_hf_histogram() {
+        let mk = |pk: &str, owner: &str, hf: f64, debt: f64| PositionRisk {
+            pubkey: pk.to_string(),
+            owner: owner.to_string(),
+            elevation_group: 0,
+            deposited_usd: debt * 1.25,
+            debt_usd: debt,
+            adj_debt_usd: debt,
+            unhealthy_borrow_usd: debt * hf,
+            volatile_collateral_usd: debt * 1.25,
+            stable_collateral_usd: 0.0,
+            volatile_unhealthy_usd: debt * hf,
+            stable_unhealthy_usd: 0.0,
+            volatile_debt_usd: 0.0,
+            stable_debt_usd: debt,
+            volatile_adj_debt_usd: 0.0,
+            stable_adj_debt_usd: debt,
+            health_factor: hf,
+            ltv_pct: 80.0,
+            bad_debt_usd: 0.0,
+            unknown_reserve_refs: 0,
+            status: "WATCH".to_string(),
+        };
+
+        let mut list = vec![
+            mk("SmallWatch", "W1", 1.059, 250.0),
+            mk("WhaleWatch", "W2", 1.085, 250_000.0),
+            mk("CritPos", "W3", 1.012, 50_000.0),
+        ];
+        sort_positions_by_debt_at_risk(&mut list);
+        // Critical (<1.05) ranks first, then WhaleWatch ($250K) ranks ahead of SmallWatch ($250) inside Watch (<1.15)
+        assert_eq!(list[0].pubkey, "CritPos");
+        assert_eq!(list[1].pubkey, "WhaleWatch");
+        assert_eq!(list[2].pubkey, "SmallWatch");
+
+        let hist = build_hf_histogram(&list, 100.0);
+        assert_eq!(hist.len(), 7);
+        assert_eq!(hist[1].count, 1); // 1.00 - 1.05
+        assert_eq!(hist[2].count, 2); // 1.05 - 1.10
+
+        let summary = summarize_market(3, 0, &list, 100.0, 0, 0, 0);
+        assert!((summary.top10_debt_share_pct - 100.0).abs() < 1e-6);
     }
 }

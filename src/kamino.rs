@@ -278,13 +278,15 @@ pub fn decode_reserve(pubkey: &str, data: &[u8], now_unix_ts: u64) -> Result<Res
         && price_age_secs > STALE_PRICE_THRESHOLD_SECS
         && (borrowed_usd > 100.0 || available_usd > 1_000.0);
 
-    let risk_flag = if borrowed_usd > 1_000.0 && available_tokens <= 0.0 {
+    // Suppress noisy red ILLIQUID / CRITICAL_UTIL alerts on tiny dust reserves (<$50K borrowed, e.g. USD1 $2.3K),
+    // while prioritizing genuine liquidity exhaustion (>=$50K borrowed & >=95% util, e.g. PYUSD $1.09M at 99.9%) over cache age.
+    let risk_flag = if borrowed_usd >= 50_000.0 && available_usd <= 500.0 {
         "ILLIQUID".to_string()
+    } else if borrowed_usd >= 50_000.0 && utilization_pct >= 95.0 {
+        "CRITICAL_UTIL".to_string()
     } else if price_stale {
         "STALE_RESERVE_PRICE".to_string()
-    } else if utilization_pct >= 95.0 {
-        "CRITICAL_UTIL".to_string()
-    } else if utilization_pct >= 88.0 {
+    } else if borrowed_usd >= 10_000.0 && utilization_pct >= 88.0 {
         "HIGH_UTIL".to_string()
     } else if borrowed_usd <= 0.0 && available_usd > 0.0 {
         "COLLATERAL_ONLY".to_string()
