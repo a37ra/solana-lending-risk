@@ -2,49 +2,55 @@
 
 # solana-lending-risk
 
-**Open-source Rust library, CLI, and interactive risk dashboard for Solana lending risk transparency, stale-oracle detection, and correlated drawdown stress-testing.**
+**Open-source Rust library & CLI for cross-protocol Solana lending risk telemetry, stale-oracle detection, and on-chain liquidation execution forensics.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0D9468.svg?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Lib%20%2B%20CLI-7C3AED.svg?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Solana Mainnet](https://img.shields.io/badge/Solana-Mainnet%20Read--Only-0F766E.svg?style=flat-square)](https://solana.com/)
 [![Tests](https://img.shields.io/badge/cargo%20test-9%2F9%20passing-15803D.svg?style=flat-square)](#testing)
 
-[Live Interactive Snapshot](https://a37ra.github.io/solana-lending-risk/) &bull; [Why This Exists](#why-this-exists) &bull; [Quickstart](#quickstart) &bull; [Rust Library Usage](#rust-library-usage) &bull; [Live Mainnet Output](#live-mainnet-output) &bull; [Roadmap](#roadmap)
+[Live Mainnet Snapshot](https://a37ra.github.io/solana-lending-risk/) &bull; [The Ecosystem Gap](#the-ecosystem-gap) &bull; [What Works Today vs. Roadmap](#what-works-today-vs-planned-roadmap) &bull; [Quickstart](#quickstart) &bull; [Rust Library](#rust-library-usage) &bull; [Mainnet Output](#live-mainnet-output)
 
 </div>
 
 ---
 
-## Why This Exists
+## The Ecosystem Gap
 
-Kamino already provides a strong public web dashboard ([KRAF](https://kamino.com/docs/risk/kraf-dashboard)), and institutional risk managers (Chaos Labs, Gauntlet, Allez Labs) publish periodic reports. However, Solana developers, DeFi risk researchers, and smaller protocol teams still lack a **100% open-source (MIT), scriptable Rust library + CLI** that works out of the box on the free public RPC without paid indexers.
+Single-protocol dashboards like [Kamino's KRAF](https://kamino.com/docs/risk/kraf-dashboard) already do an excellent job visualizing Kamino-specific asset shocks, correlation stress-tests, and hypothetical historical price replays on *current* positions.
 
-| Capability | `solana-lending-risk` (MIT) | Kamino KRAF | Chaos Labs / Gauntlet |
+However, recent Solana volatility exposed **three ecosystem-wide blind spots** that single-protocol web UIs and closed institutional desks do not solve openly:
+1. **Liquidator Centralization Risk:** During a recent **$20.4M Solana lending liquidation wave**, just **three liquidator addresses** handled the vast majority of volume across lending markets - a systemic liveness bottleneck if one operator's inventory, RPC, or signer stalls during a deeper crash.
+2. **Cross-Protocol Contagion (`Kamino x Marginfi v2`):** Single-protocol UIs cannot see when the same collateral asset (or the same looped whale wallet) faces simultaneous liquidation cliffs across *both* Kamino and Marginfi competing for the exact same on-chain DEX liquidity.
+3. **Actual On-Chain Execution Forensics vs. Hypothetical Simulation:** KRAF replays historical price drops against *today's* portfolio. Developers and risk researchers lack an **open-source (MIT), scriptable Rust toolkit** to reconstruct what *actually happened in on-chain transactions* during real cascades (such as the **Dec 4, 2026 drawdown** where liquidators repaid ~$13.3M across ~7,000 Kamino positions): liquidator HHI concentration, Jito tip auction share, atomic flash-swap vs. inventory fills, and slot latency from oracle updates to fills.
+
+| Capability | `solana-lending-risk` (MIT) | Kamino KRAF | Enterprise SaaS (Chaos / Gauntlet) |
 | :--- | :---: | :---: | :---: |
-| **100% Open-Source Rust Code & Crate (`lib.rs`)** | **Yes (MIT)** | No | No |
-| **Zero-Key CLI for CI/CD & Cron Pipelines** | **Yes** | No | No |
-| **Raw JSON / CSV Position Exports** | **Yes** | Limited | Enterprise SaaS |
-| **Multi-Protocol (Kamino + Planned Marginfi v2)** | **Kamino live / Marginfi M1** | Kamino only | Paid contracts |
-| **400ms Slot-Level Liquidation & Jito Tip Replay** | **Planned (M2)** | No | Closed / Proprietary |
+| **100% Open-Source Rust Crate (`lib.rs`) + CLI** | **Yes (MIT)** | No (Closed UI) | No (Paid SaaS) |
+| **Per-Asset & Correlated Price-Shock Simulation** | **Correlated live** *(per-asset M1)* | **Yes (Full Web UI)** | Yes |
+| **Zero-Key CI/CD & Raw JSON/CSV Exports** | **Yes (Live)** | Limited | Enterprise only |
+| **Cross-Protocol Contagion (Kamino + Marginfi v2)** | **Kamino live / Marginfi M1** | Kamino only | Separate contracts |
+| **Real Tx-Level Liquidation & Centralization Forensics** | **Planned (M2)** | No *(hypothetical replay)* | Closed reports |
 
 ---
 
-## What Works Today (PoC) vs. Planned Roadmap
+## What Works Today vs. Planned Roadmap
 
-To keep scope 100% transparent:
+Scope is strictly separated between what is verified in `v0.1.0` today and what is scheduled next:
 
-- **Implemented & Verified Today (`v0.1.0`):**
-  - Reusable Rust library crate (`src/lib.rs`) + CLI binary (`src/main.rs`) with zero paid API keys.
-  - **`klend`-Aligned Kamino Lending v2 Binary Decoders:**
-    - `LendingMarket`: decodes all 32 `ElevationGroup` (eMode) slots (fails fast on RPC error - never silently drops eMode).
-    - `Reserve`: decodes U68F60 (`Q68.60`) prices, Reserve-cached `price_last_updated_ts` + `STALE_ORACLE` age flagging (`>300s`), fee-adjusted `cToken` exchange rates (`available + borrowed - protocol/referrer fees`), `cumulative_borrow_rate`, and `borrow_factor_pct`.
-    - `Obligation`: recomputes mark-to-market Health Factor & LTV from raw deposit/borrow slots (applying `borrow_factor_pct` outside eMode and waiving it inside eMode), with explicit `ScanDiagnostics` counters for decode errors and unknown reserve references.
-  - **Correlated Drawdown Stress-Testing (`--stress-drop`):** scales non-stablecoin collateral and non-stablecoin debt together while keeping stablecoins pegged at `$1.00`, preventing false liquidations on `JitoSOL/SOL` and `USDC/USDT` loops.
-  - **Exports:** versioned `--json`, RFC-4180 `--csv`, and XSS-escaped standalone interactive HTML snapshot (`--html docs/index.html`).
-- **Planned Under Grant (Not Yet Built):**
-  - **M1 (`v0.2.0`):** Marginfi v2 binary decoder (`Bank` + `MarginfiAccount`), automatic discovery of all Kamino markets, direct Pyth/Switchboard oracle freshness comparison, and automated cross-validation script against official `klend` SDK.
-  - **M2 (`v0.3.0`):** 400ms transaction-level Historical Liquidation Replay Engine (measuring slot latency, Jito tip curves, and realized DEX slippage on real events like the Dec 4, 2026 `$13.3M` Kamino drawdown).
-  - **M3 (`v1.0.0`):** Auto-refreshing hosted web dashboard with historical trend charts, public Telegram risk-alert bot, and `crates.io` publication.
+### Implemented Today (`v0.1.0` PoC)
+- **Reusable Rust Library (`src/lib.rs`) + Read-Only CLI (`src/main.rs`):** Runs out of the box against the free public Solana mainnet RPC with zero API keys.
+- **`klend`-Aligned Kamino Lending v2 Binary Decoders:**
+  - `LendingMarket`: decodes all 32 `ElevationGroup` (eMode) slots (fails fast on RPC failure - never silently drops eMode thresholds).
+  - `Reserve`: decodes `U68F60` (`Q68.60`) values, Reserve-cached `market_price_last_updated_ts` + `STALE_ORACLE` age flagging (`>300s`), fee-adjusted `cToken` exchange rates (`available + borrowed - protocol/referrer fees`), accrued `cumulative_borrow_rate`, and `borrow_factor_pct`.
+  - `Obligation`: recomputes mark-to-market Health Factor & LTV from raw deposit/borrow slots (`borrow_factor_pct` enforced outside eMode and waived inside eMode), with explicit `ScanDiagnostics` counters (`res_decode_err`, `obl_decode_err`, `unknown_res_refs` -> `INCOMPLETE`).
+- **Correlated Drawdown Stress-Tester (`--stress-drop`):** Scales non-stablecoin collateral and non-stablecoin debt together while keeping stablecoins pegged at `$1.00`, keeping `JitoSOL/SOL` and `USDC/USDT` loops naturally hedged.
+- **Structured Exports:** Versioned `--json` (`schema_version 1.1.0`), `--csv`, and XSS-escaped standalone interactive HTML snapshot (`--html docs/index.html`).
+
+### Planned Roadmap (Not Yet Built)
+- **Milestone 1 (`v0.2.0`) - Cross-Protocol Engine & Contagion Map:** Full **Marginfi v2** binary decoder (`Bank` + `MarginfiAccount`), automatic discovery of all Kamino markets, cross-protocol wallet/collateral overlap summary, direct Pyth/Switchboard oracle staleness comparison, and automated verification script against official `klend` SDK.
+- **Milestone 2 (`v0.3.0`) - 400ms Liquidation Execution & Centralization Replay:** Transaction-level replay engine reconstructing real historical cascades (to be validated first by reproducing the **Dec 4, 2026 ~$13.3M / ~7,000-position Kamino event**): liquidator concentration (Top-3 share / HHI), Jito tip distribution, atomic vs. inventory fills, and oracle-update-to-liquidation slot latency.
+- **Milestone 3 (`v1.0.0`) - Always-On Public Observatory & Alerts:** Auto-refreshing web dashboard with historical charts + liquidator decentralization metrics, public Telegram risk-alert bot (`>95%` utilization, stale oracles, bad debt), and `crates.io` publication.
 
 ---
 
@@ -103,11 +109,10 @@ cargo run --release -- --market jlp --stress-drop 10 --html docs/index.html
 
 ## Rust Library Usage
 
-All core modules are exposed via `src/lib.rs` so other Solana Rust tools can reuse the decoders and stress-test engine directly:
+All core decoders and risk routines are exposed via `src/lib.rs`:
 
 ```rust
 use solana_lending_risk::kamino::KaminoMarket;
-use solana_lending_risk::risk::run_stress_test;
 use solana_lending_risk::rpc::SolanaRpcClient;
 
 let rpc = SolanaRpcClient::new("https://api.mainnet-beta.solana.com");
@@ -119,19 +124,19 @@ let (reserves, _decode_errs) = rpc.fetch_kamino_reserves(KaminoMarket::Jlp, now_
 
 ## Live Mainnet Output
 
-Captured from Solana mainnet (`https://api.mainnet-beta.solana.com`, **2026-12-21 15:33 UTC**, Slot `484252192`, `Kamino JLP Market`, `--stress-drop 10`):
+Captured from Solana mainnet (`https://api.mainnet-beta.solana.com`, **2026-12-21 15:41:07 UTC**, Slot `484254191`, `Kamino JLP Market`, `--stress-drop 10`):
 
 ```text
 [1] RESERVE UTILIZATION & LIQUIDITY (7 reserves)
-Asset           Price    Available     Borrowed    Util%    LTV/LT Status
---------------------------------------------------------------------------------------
-USDC          $0.9998       $1.49M      $13.48M    90.0%    0/0    HIGH_UTIL
-USDT          $0.9989      $157.6K       $1.46M    90.2%    0/0    HIGH_UTIL
-PYUSD         $0.9996        $1.2K       $1.09M    99.9%    0/0    CRITICAL_UTIL
-USDG          $1.0000       $34.1K      $354.7K    91.2%    0/0    HIGH_UTIL
-USD1          $0.9989        $0.00        $2.3K   100.0%    0/0    ILLIQUID
-SOL          $57.4093        $0.05        $0.00     0.0%    0/0    OK
-JLP           $3.2145      $26.47M        $0.00     0.0%   84/85   COLLATERAL_ONLY
+Asset           Price     Age   Available    Borrowed   Util%   LTV/LT Status
+------------------------------------------------------------------------------------------
+USDC          $0.9998    100s      $2.58M     $13.48M   83.9%   0/0    OK
+USDT          $0.9989    297s     $155.0K      $1.46M   90.4%   0/0    HIGH_UTIL
+PYUSD         $0.9996    735s       $1.2K      $1.09M   99.9%   0/0    STALE_ORACLE
+USDG          $1.0000  14980s      $34.1K     $354.7K   91.2%   0/0    STALE_ORACLE
+USD1          $0.9989   3144s       $0.00       $2.3K  100.0%   0/0    ILLIQUID
+SOL          $57.4093   3135s       $0.05       $0.00    0.0%   0/0    OK
+JLP           $3.2145   3376s     $26.47M       $0.00    0.0%  84/85   STALE_ORACLE
 
 [2] MARK-TO-MARKET RISK SUMMARY (min_debt >= $100)
   Obligations scanned : 8846 total | 1803 active borrowers | 1314 dust borrowers (<$100)
@@ -139,6 +144,7 @@ JLP           $3.2145      $26.47M        $0.00     0.0%   84/85   COLLATERAL_ON
   Liquidatable (<1.00): 0 positions | $0.00
   Critical (1.00-1.05): 1 positions | $57.6K
   Watch    (1.05-1.15): 907 positions | $6.21M
+  Scan diagnostics    : res_decode_err=0 | obl_decode_err=0 | unknown_res_refs=0 | stale_oracles=4
 
 [4] CORRELATED DRAWDOWN STRESS TEST (non-stablecoin shock: -10.0%)
   Drop%         At Risk   Newly <1.0   Debt at Risk   % Market   Proj BadDebt
@@ -146,7 +152,7 @@ JLP           $3.2145      $26.47M        $0.00     0.0%   84/85   COLLATERAL_ON
   -5.0                1            1         $57.6K       0.4%          $0.00
   -10.0             817          817         $3.35M      21.2%          $0.00
   -20.0            1110         1110         $8.84M      56.0%          $3.1K
-  -30.0            1432         1432        $12.46M      79.0%        $612.6K
+  -30.0            1432         1432        $12.46M      79.0%        $612.8K
 ```
 
 On **Kamino Main Market** (`2026-12-21 15:34 UTC`, Slot `484252214`, `101,653` obligations, `$222.36M` active debt >= `$5,000`), correlated stress-testing keeps hedged `LST/SOL` and `stable/stable` loops intact, projecting `$7.56M` (`3.4%`) at risk under a `-10%` shock and `$35.39M` (`15.9%`, `$298.9K` bad debt) under a `-30%` shock.
@@ -163,18 +169,7 @@ On **Kamino Main Market** (`2026-12-21 15:34 UTC`, Slot `484252214`, `101,653` o
 cargo test
 ```
 
-9 passing unit & regression tests covering U68F60 (`Q68.60`) precision, fee-adjusted `Reserve` cToken exchange rates, `STALE_ORACLE` age flagging, `LendingMarket` `ElevationGroup` (eMode) parsing, `klend` `borrow_factor_pct` enforcement outside eMode vs. waiver in eMode, `INCOMPLETE` flagging on unknown reserve references, correlated `LST/SOL` drawdown stress-testing, CSV formatting, and HTML XSS escaping.
-
----
-
-## Roadmap
-
-| Phase | Scope | Key Deliverables |
-| :--- | :--- | :--- |
-| **PoC (`v0.1.0` - Live)** | Kamino Lending v2 library + CLI | `lib.rs` crate, `klend`-aligned binary decoders (`ElevationGroup`, fee-adjusted cToken rate, `borrow_factor_pct`, price age), correlated stress-test, JSON/CSV/HTML exports, 9 unit tests |
-| **Milestone 1 (`v0.2.0`)** | Multi-Protocol Engine & SDK Verification | Full **Marginfi v2** binary decoder (`Bank` & `MarginfiAccount`), automatic Kamino market discovery, direct Pyth/Switchboard freshness checks, and automated cross-check script against official `klend` SDK |
-| **Milestone 2 (`v0.3.0`)** | 400ms Historical Liquidation Replay | Transaction-level 400ms replay engine analyzing real Solana drawdowns (starting with Dec 4, 2026 ~$13.3M Kamino event): slot latency, Jito tip curves, and realized DEX slippage |
-| **Milestone 3 (`v1.0.0`)** | Always-On Public Dashboard & Alerts | Auto-refreshing hosted web dashboard with historical charts, public Telegram risk-alert bot, full docs, and `crates.io` release |
+9 passing unit & regression tests covering `U68F60` (`Q68.60`) precision, fee-adjusted `Reserve` cToken exchange rates, `STALE_ORACLE` age flagging, `LendingMarket` `ElevationGroup` (eMode) parsing, `klend` `borrow_factor_pct` enforcement outside eMode vs. waiver in eMode, `INCOMPLETE` flagging on unknown reserve references, correlated `LST/SOL` drawdown stress-testing, CSV formatting, and HTML XSS escaping.
 
 ---
 
