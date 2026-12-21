@@ -99,24 +99,27 @@ pub struct ReserveMetrics {
 /// Threshold in seconds after which a Reserve-cached price is flagged as `STALE_RESERVE_PRICE`.
 pub const STALE_PRICE_THRESHOLD_SECS: u64 = 300;
 
-/// Exact Solana mainnet SPL mint whitelist for fiat-pegged stablecoins.
+/// Exact Solana mainnet SPL mint whitelist treated as `$1.00`-pegged in the non-stablecoin
+/// correlated stress-test (stablecoin depeg scenarios are not modeled in v0.1.0).
+pub const STABLE_MINTS: &[&str] = &[
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+    "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+    "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", // USDG
+    "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB",  // USD1
+    "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA",  // USDS
+    "9zNQRsGLjNKwCUU5Gq5LR8beUCPzQMVMqKAi3SSZh54u", // FDUSD
+    "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr", // EURC
+    "DEkqHyPN7GMRJ5cArtQFAWefqbZb33Hyf6s5iCwjEonT", // USDe
+    "Eh6XEPhSwoLv5wFApukmnaVSHQ6sAnoD9BmgmwQoN2sN", // sUSDe
+    "7kbnvuGBxxj8AG9qp8Scn56muWGaRaFqxg1FsRp3PaFT", // UXD
+    "USDH1SM1ojwWUga67PGrgFWUHibbjqMvuMaDkRJTgkX",  // USDH
+    "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH", // CASH
+];
+
+/// Returns `true` if the SPL mint is in `STABLE_MINTS`.
 pub fn is_stable_mint(mint: &str) -> bool {
-    matches!(
-        mint,
-        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" // USDC
-            | "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" // USDT
-            | "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" // PYUSD
-            | "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" // USDG
-            | "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB" // USD1
-            | "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA" // USDS
-            | "9zNQRsGLjNKwCUU5Gq5LR8beUCPzQMVMqKAi3SSZh54u" // FDUSD
-            | "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr" // EURC
-            | "DEkqHyPN7GMRJ5cArtQFAWefqbZb33Hyf6s5iCwjEonT" // USDe
-            | "Eh6XEPhSwoLv5wFApukmnaVSHQ6sAnoD9BmgmwQoN2sN" // sUSDe
-            | "7kbnvuGBxxj8AG9qp8Scn56muWGaRaFqxg1FsRp3PaFT" // UXD
-            | "USDH1SM1ojwWUga67PGrgFWUHibbjqMvuMaDkRJTgkX" // USDH
-            | "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH" // CASH
-    )
+    STABLE_MINTS.contains(&mint)
 }
 
 /// Secondary symbol fallback for stablecoins not yet in `is_stable_mint`.

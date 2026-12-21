@@ -139,6 +139,12 @@ fn print_report(report: &RiskReport) {
         s.unknown_reserve_refs,
         s.stale_reserve_prices
     );
+    if s.reserve_decode_errors > 0 || s.obligation_decode_errors > 0 || s.unknown_reserve_refs > 0 {
+        println!(
+            "  WARNING             : partial decode detected (res_decode_err={}, obl_decode_err={}, unknown_res_refs={}); affected obligations excluded from active risk totals",
+            s.reserve_decode_errors, s.obligation_decode_errors, s.unknown_reserve_refs
+        );
+    }
     if s.stale_reserve_prices > 0 {
         println!(
             "  Note                : {} reserve(s) have cached prices >300s old (STALE_RESERVE_PRICE = last Reserve refresh, not oracle outage)",
@@ -314,8 +320,8 @@ mod tests {
     use super::*;
     use solana_lending_risk::kamino::{
         classify_risk_status, decode_lending_market_elevation_groups, decode_reserve,
-        evaluate_obligation_live, sf_to_f64, MIN_LENDING_MARKET_LEN, MIN_OBLIGATION_LEN,
-        MIN_RESERVE_LEN,
+        evaluate_obligation_live, is_stable_mint, sf_to_f64, MIN_LENDING_MARKET_LEN,
+        MIN_OBLIGATION_LEN, MIN_RESERVE_LEN, STABLE_MINTS,
     };
 
     const Q60: u128 = 1u128 << 60;
@@ -587,5 +593,23 @@ mod tests {
             export::html_escape("<script>alert('x')</script>"),
             "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;"
         );
+    }
+
+    #[test]
+    fn test_stable_mint_whitelist_valid_pubkeys() {
+        assert!(!STABLE_MINTS.is_empty());
+        for mint in STABLE_MINTS {
+            let decoded = bs58::decode(mint)
+                .into_vec()
+                .unwrap_or_else(|e| panic!("invalid base58 in STABLE_MINTS ({mint}): {e}"));
+            assert_eq!(
+                decoded.len(),
+                32,
+                "STABLE_MINTS entry {mint} decoded to {} bytes instead of 32",
+                decoded.len()
+            );
+            assert!(is_stable_mint(mint));
+        }
+        assert!(!is_stable_mint("So11111111111111111111111111111111111111112"));
     }
 }
