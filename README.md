@@ -37,7 +37,7 @@ Solana lending protocols (Kamino Lending, Marginfi v2) secure billions of dollar
    [1] Market & Reserve Decoder         [2] 2-Stage Live MTM Scanner
    - LendingMarket ElevationGroups      - Stage A: 64-byte dataSlice
      (eMode liquidation thresholds)       filters 8,800+ obligations (~2s)
-   - Reserve oracle prices (Q60.68)     - Stage B: Batched getMultipleAccounts
+   - Reserve oracle prices (U68F60)     - Stage B: Batched getMultipleAccounts
    - cToken exchange rate                 recomputes exact live HF, LTV%,
    - Cumulative borrow rate               and Bad Debt from raw slots
    - Utilization % & risk flags
@@ -145,7 +145,7 @@ Cs4fRz..qPAE     1.0715   79.3%      $628.35      $498.47      $0.00 WATCH
 cargo test
 ```
 
-Includes unit & regression tests covering Q60.68 fixed-point precision, `Reserve` cToken exchange rate & borrow rate decoding, `LendingMarket` `ElevationGroup` (eMode) parsing, stale cached borrow-factor inflation regression, drawdown bad-debt math, and CSV export.
+Includes unit & regression tests covering U68F60 (Q68.60) fixed-point precision, `Reserve` cToken exchange rate & borrow rate decoding, `LendingMarket` `ElevationGroup` (eMode) parsing, stale cached borrow-factor inflation regression, drawdown bad-debt math, and CSV export.
 
 ---
 

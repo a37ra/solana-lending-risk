@@ -50,7 +50,7 @@ impl KaminoMarket {
     }
 }
 
-/// Convert a Kamino Q60.68 scaled fraction (`u128` divided by `2^60`) into `f64`.
+/// Convert a Kamino U68F60 (Q68.60) scaled fraction (`u128` divided by `2^60`) into `f64`.
 #[inline]
 pub fn sf_to_f64(raw: u128) -> f64 {
     const SCALE: f64 = 1_152_921_504_606_846_976.0; // 2^60
