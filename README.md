@@ -4,10 +4,10 @@
 
 **Open-source Rust CLI & interactive risk dashboard for Solana lending risk transparency, bad-debt detection, and collateral drawdown stress-testing.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-14F195.svg?style=flat-square)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-2021-9945FF.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![Solana Mainnet](https://img.shields.io/badge/Solana-Mainnet%20Read--Only-14F195.svg?style=flat-square)](https://solana.com/)
-[![Tests](https://img.shields.io/badge/cargo%20test-8%2F8%20passing-14F195.svg?style=flat-square)](#testing)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0D9468.svg?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2021-7C3AED.svg?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Solana Mainnet](https://img.shields.io/badge/Solana-Mainnet%20Read--Only-0F766E.svg?style=flat-square)](https://solana.com/)
+[![Tests](https://img.shields.io/badge/cargo%20test-8%2F8%20passing-15803D.svg?style=flat-square)](#testing)
 
 [Quickstart](#quickstart) &bull; [Live Dashboard Preview](https://a37ra.github.io/solana-lending-risk/) &bull; [Architecture](#architecture) &bull; [Live Mainnet Output](#live-mainnet-output) &bull; [Grant Roadmap](#roadmap)
 
