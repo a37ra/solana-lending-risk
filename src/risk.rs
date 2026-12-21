@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::kamino::PositionRisk;
 
-/// High-level live market risk summary across all mark-to-market evaluated obligations.
+/// High-level market risk summary across all evaluated obligations, including data integrity diagnostics.
 #[derive(Debug, Clone, Serialize)]
 pub struct MarketSummary {
     pub total_obligations: usize,
@@ -18,6 +18,10 @@ pub struct MarketSummary {
     pub critical_debt_usd: f64,
     pub watch_count: usize,
     pub watch_debt_usd: f64,
+    pub reserve_decode_errors: usize,
+    pub obligation_decode_errors: usize,
+    pub unknown_reserve_refs: usize,
+    pub stale_oracle_reserves: usize,
 }
 
 /// Output of a collateral price drawdown stress-test scenario.
@@ -31,12 +35,15 @@ pub struct StressTestResult {
     pub projected_bad_debt_usd: f64,
 }
 
-/// Aggregate market-wide risk metrics across all live mark-to-market positions.
+/// Aggregate market-wide risk metrics across all evaluated positions.
 pub fn summarize_market(
     total_obligations: usize,
     dust_borrowers: usize,
     positions: &[PositionRisk],
     min_debt_usd: f64,
+    reserve_decode_errors: usize,
+    obligation_decode_errors: usize,
+    stale_oracle_reserves: usize,
 ) -> MarketSummary {
     let mut active_borrowers = 0usize;
     let mut total_collateral_usd = 0.0;
@@ -49,9 +56,11 @@ pub fn summarize_market(
     let mut critical_debt_usd = 0.0;
     let mut watch_count = 0usize;
     let mut watch_debt_usd = 0.0;
+    let mut unknown_reserve_refs = 0usize;
 
     for p in positions {
-        if p.debt_usd < min_debt_usd {
+        unknown_reserve_refs += p.unknown_reserve_refs;
+        if p.debt_usd < min_debt_usd || p.unknown_reserve_refs > 0 {
             continue;
         }
         active_borrowers += 1;
@@ -89,6 +98,10 @@ pub fn summarize_market(
         critical_debt_usd,
         watch_count,
         watch_debt_usd,
+        reserve_decode_errors,
+        obligation_decode_errors,
+        unknown_reserve_refs,
+        stale_oracle_reserves,
     }
 }
 

@@ -82,14 +82,18 @@ impl SolanaRpcClient {
     pub fn fetch_kamino_elevation_groups(&self, market: KaminoMarket) -> Result<HashMap<u8, u8>> {
         let params = json!([market.address(), { "encoding": "base64" }]);
         let val = self.call("getAccountInfo", params)?;
-        let Some(b64) = val["value"]["data"][0].as_str() else {
-            return Ok(HashMap::new());
-        };
+        let b64 = val["value"]["data"][0]
+            .as_str()
+            .with_context(|| format!("LendingMarket account {} not found on RPC", market.address()))?;
         let bytes = decode_base64_account(b64)?;
         decode_lending_market_elevation_groups(&bytes)
     }
 
-    pub fn fetch_kamino_reserves(&self, market: KaminoMarket) -> Result<Vec<ReserveMetrics>> {
+    pub fn fetch_kamino_reserves(
+        &self,
+        market: KaminoMarket,
+        now_unix_ts: u64,
+    ) -> Result<(Vec<ReserveMetrics>, usize)> {
         let params = json!([
             KLEND_PROGRAM_ID,
             {
@@ -107,15 +111,17 @@ impl SolanaRpcClient {
             .context("getProgramAccounts(Reserve) did not return array")?;
 
         let mut out = Vec::with_capacity(arr.len());
+        let mut decode_errors = 0usize;
         for item in arr {
             let pubkey = item["pubkey"].as_str().unwrap_or_default();
             let b64 = item["account"]["data"][0].as_str().unwrap_or_default();
             if pubkey.is_empty() || b64.is_empty() {
+                decode_errors += 1;
                 continue;
             }
-            let bytes = decode_base64_account(b64)?;
-            if let Ok(r) = decode_reserve(pubkey, &bytes) {
-                out.push(r);
+            match decode_base64_account(b64).and_then(|b| decode_reserve(pubkey, &b, now_unix_ts)) {
+                Ok(r) => out.push(r),
+                Err(_) => decode_errors += 1,
             }
         }
         out.sort_by(|a, b| {
@@ -123,7 +129,7 @@ impl SolanaRpcClient {
                 .partial_cmp(&a.borrowed_usd)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        Ok(out)
+        Ok((out, decode_errors))
     }
 
     /// Stage-1 fast candidate scan: pulls only the 64-byte slice (`offset 2208..2272`) across all
@@ -176,15 +182,16 @@ impl SolanaRpcClient {
     }
 
     /// Stage-2 full live mark-to-market evaluation: fetches full `Obligation` accounts in chunks
-    /// of 100 via `getMultipleAccounts` and recomputes exact live HF, LTV, and Bad Debt using
-    /// current `Reserve` oracle prices, cToken exchange rates, and accrued borrow rates.
+    /// of 100 via `getMultipleAccounts` and recomputes exact HF, LTV, and Bad Debt.
+    /// Returns `(positions, decode_error_count)`.
     pub fn fetch_kamino_obligations_live(
         &self,
         pubkeys: &[String],
         reserves: &HashMap<String, ReserveMetrics>,
         elevation_lt_overrides: &HashMap<u8, u8>,
-    ) -> Result<Vec<PositionRisk>> {
+    ) -> Result<(Vec<PositionRisk>, usize)> {
         let mut results = Vec::with_capacity(pubkeys.len());
+        let mut decode_errors = 0usize;
         for chunk in pubkeys.chunks(100) {
             let params = json!([chunk, { "encoding": "base64" }]);
             let val = self.call("getMultipleAccounts", params)?;
@@ -196,16 +203,18 @@ impl SolanaRpcClient {
                 if acc.is_null() {
                     continue;
                 }
-                if let Some(b64) = acc["data"][0].as_str() {
-                    let bytes = decode_base64_account(b64)?;
-                    if let Ok(pos) =
-                        evaluate_obligation_live(pk, &bytes, reserves, elevation_lt_overrides)
-                    {
-                        results.push(pos);
-                    }
+                match acc["data"][0]
+                    .as_str()
+                    .context("missing base64 data")
+                    .and_then(decode_base64_account)
+                    .and_then(|b| {
+                        evaluate_obligation_live(pk, &b, reserves, elevation_lt_overrides)
+                    }) {
+                    Ok(pos) => results.push(pos),
+                    Err(_) => decode_errors += 1,
                 }
             }
         }
-        Ok(results)
+        Ok((results, decode_errors))
     }
 }

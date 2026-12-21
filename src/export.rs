@@ -37,6 +37,22 @@ pub fn write_csv_report(path: &Path, positions: &[PositionRisk]) -> Result<()> {
     fs::write(path, csv).with_context(|| format!("failed to write CSV to {}", path.display()))
 }
 
+/// Escape untrusted on-chain strings before interpolating into HTML (prevents XSS).
+pub fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn fmt_usd_html(val: f64) -> String {
     if val >= 1_000_000.0 {
         format!("${:.2}M", val / 1_000_000.0)
@@ -60,23 +76,29 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
             "#14f195"
         };
         let badge_cls = match r.risk_flag.as_str() {
-            "ILLIQUID" | "CRITICAL_UTIL" => "badge-red",
+            "ILLIQUID" | "CRITICAL_UTIL" | "STALE_ORACLE" => "badge-red",
             "HIGH_UTIL" => "badge-amber",
             "COLLATERAL_ONLY" => "badge-purple",
             _ => "badge-green",
         };
+        let age_label = if r.price_last_updated_ts == 0 {
+            "n/a".to_string()
+        } else {
+            format!("{}s", r.price_age_secs)
+        };
         reserve_rows.push_str(&format!(
             "<tr>\
              <td><strong>{}</strong></td>\
-             <td>${:.4}</td>\
+             <td>${:.4} <span class=\"meta\">({})</span></td>\
              <td>{}</td>\
              <td>{}</td>\
              <td><div class=\"util-wrap\"><div class=\"util-bar\"><div class=\"util-fill\" style=\"width:{:.1}%;background:{}\"></div></div><span>{:.1}%</span></div></td>\
              <td>{}/{}</td>\
              <td><span class=\"badge {}\">{}</span></td>\
              </tr>\n",
-            r.symbol,
+            html_escape(&r.symbol),
             r.oracle_price_usd,
+            age_label,
             fmt_usd_html(r.available_usd),
             fmt_usd_html(r.borrowed_usd),
             r.utilization_pct.clamp(0.0, 100.0),
@@ -85,7 +107,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
             r.ltv_pct,
             r.liquidation_threshold_pct,
             badge_cls,
-            r.risk_flag
+            html_escape(&r.risk_flag)
         ));
     }
 
@@ -107,15 +129,15 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
              <td>{}</td>\
              <td><span class=\"badge {}\">{}</span></td>\
              </tr>\n",
-            p.pubkey,
-            short_pubkey(&p.pubkey),
+            html_escape(&p.pubkey),
+            html_escape(&short_pubkey(&p.pubkey)),
             p.health_factor,
             p.ltv_pct,
             fmt_usd_html(p.deposited_usd),
             fmt_usd_html(p.debt_usd),
             fmt_usd_html(p.bad_debt_usd),
             badge_cls,
-            p.status
+            html_escape(&p.status)
         ));
     }
 
@@ -138,6 +160,11 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         .collect();
     let positions_json = serde_json::to_string(&compact_positions).unwrap_or_else(|_| "[]".into());
     let s = &report.summary;
+    let liq_color = if s.bad_debt_usd > 0.0 || s.liquidatable_count > 0 {
+        "var(--red)"
+    } else {
+        "var(--green)"
+    };
 
     format!(
         r#"<!DOCTYPE html>
@@ -210,7 +237,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
     </div>
     <div class="card">
       <div class="kpi-label">Liquidatable / Bad Debt</div>
-      <div class="kpi-val" style="color:var(--green)">{liq_debt} / {bad_debt}</div>
+      <div class="kpi-val" style="color:{liq_color}">{liq_debt} / {bad_debt}</div>
       <div class="kpi-sub">{liq_cnt} liquidatable &middot; {bad_cnt} bad debt</div>
     </div>
     <div class="card">
@@ -233,12 +260,13 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
       <div class="stress-box"><div class="kpi-label">Share of Market Debt</div><div id="stShare" class="kpi-val">-</div></div>
       <div class="stress-box"><div class="kpi-label">Projected Bad Debt</div><div id="stBad" class="kpi-val" style="color:var(--red)">-</div></div>
     </div>
+    <div class="meta" style="margin-top:10px">Model note: correlated non-stablecoin shock (volatile collateral &amp; debt scale together; stables pegged at $1.00). Since JLP contains stablecoins, a -10% JLP shock corresponds to a deeper spot drop in underlying volatile assets.</div>
   </section>
 
   <section>
     <h2>Reserve Utilization &amp; Liquidity ({res_count} Reserves)</h2>
     <table>
-      <thead><tr><th>Asset</th><th>Oracle Price</th><th>Available</th><th>Borrowed</th><th>Utilization</th><th>LTV / LT</th><th>Status</th></tr></thead>
+      <thead><tr><th>Asset</th><th>Reserve Price (Age)</th><th>Available</th><th>Borrowed</th><th>Utilization</th><th>LTV / LT</th><th>Status</th></tr></thead>
       <tbody>{reserve_rows}</tbody>
     </table>
   </section>
@@ -293,16 +321,17 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
 </body>
 </html>
 "#,
-        market_name = report.market_name,
-        protocol = report.protocol,
-        market_short = short_pubkey(&report.market_address),
+        market_name = html_escape(&report.market_name),
+        protocol = html_escape(report.protocol),
+        market_short = html_escape(&short_pubkey(&report.market_address)),
         slot = report.slot,
-        timestamp = report.timestamp_utc,
+        timestamp = html_escape(&report.timestamp_utc),
         total_coll = fmt_usd_html(s.total_collateral_usd),
         active_borrowers = s.active_borrowers,
         total_obls = s.total_obligations,
         total_debt = fmt_usd_html(s.total_borrowed_usd),
         min_debt = report.min_debt_usd,
+        liq_color = liq_color,
         liq_debt = fmt_usd_html(s.liquidatable_debt_usd),
         bad_debt = fmt_usd_html(s.bad_debt_usd),
         liq_cnt = s.liquidatable_count,

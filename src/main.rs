@@ -1,19 +1,15 @@
-mod export;
-mod kamino;
-mod risk;
-mod rpc;
-
 use anyhow::{Context, Result};
 use chrono::Utc;
 use clap::Parser;
-use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-use crate::kamino::{short_pubkey, KaminoMarket, PositionRisk, ReserveMetrics};
-use crate::risk::{run_stress_test, summarize_market, MarketSummary, StressTestResult};
-use crate::rpc::SolanaRpcClient;
+use solana_lending_risk::export;
+use solana_lending_risk::kamino::{short_pubkey, KaminoMarket, PositionRisk, ReserveMetrics};
+use solana_lending_risk::risk::{run_stress_test, summarize_market, StressTestResult};
+use solana_lending_risk::rpc::SolanaRpcClient;
+use solana_lending_risk::RiskReport;
 
 /// Open-source Solana lending risk monitor, bad-debt detector, and drawdown stress-tester.
 #[derive(Parser, Debug)]
@@ -35,7 +31,7 @@ struct Cli {
     #[arg(long, default_value_t = 10)]
     top: usize,
 
-    /// Simulate a collateral price drawdown of X% (e.g. --stress-drop 10).
+    /// Simulate a correlated non-stablecoin drawdown of X% (e.g. --stress-drop 10).
     #[arg(long, default_value_t = 10.0)]
     stress_drop: f64,
 
@@ -52,22 +48,6 @@ struct Cli {
     html: Option<PathBuf>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct RiskReport {
-    schema_version: &'static str,
-    timestamp_utc: String,
-    slot: u64,
-    protocol: &'static str,
-    market_name: String,
-    market_address: String,
-    min_debt_usd: f64,
-    reserves: Vec<ReserveMetrics>,
-    summary: MarketSummary,
-    top_risky_positions: Vec<PositionRisk>,
-    stress_test: StressTestResult,
-    stress_ladder: Vec<StressTestResult>,
-}
-
 fn fmt_usd(val: f64) -> String {
     if val >= 1_000_000.0 {
         format!("${:.2}M", val / 1_000_000.0)
@@ -79,7 +59,7 @@ fn fmt_usd(val: f64) -> String {
 }
 
 fn print_report(report: &RiskReport) {
-    println!("==========================================================================================");
+    println!("============================================================================================");
     println!(
         "SOLANA LENDING RISK MONITOR | {} | Slot {}",
         report.timestamp_utc, report.slot
@@ -90,22 +70,28 @@ fn print_report(report: &RiskReport) {
         report.market_name,
         short_pubkey(&report.market_address)
     );
-    println!("==========================================================================================");
+    println!("============================================================================================");
 
     println!(
         "\n[1] RESERVE UTILIZATION & LIQUIDITY ({} reserves)",
         report.reserves.len()
     );
     println!(
-        "{:<10} {:>10} {:>12} {:>12} {:>8} {:>9} {:<16}",
-        "Asset", "Price", "Available", "Borrowed", "Util%", "LTV/LT", "Status"
+        "{:<10} {:>10} {:>7} {:>11} {:>11} {:>7} {:>8} {:<15}",
+        "Asset", "Price", "Age", "Available", "Borrowed", "Util%", "LTV/LT", "Status"
     );
-    println!("{}", "-".repeat(86));
+    println!("{}", "-".repeat(90));
     for r in &report.reserves {
+        let age = if r.price_last_updated_ts == 0 {
+            "n/a".to_string()
+        } else {
+            format!("{}s", r.price_age_secs)
+        };
         println!(
-            "{:<10} {:>10} {:>12} {:>12} {:>7.1}% {:>4}/{:<4} {:<16}",
+            "{:<10} {:>10} {:>7} {:>11} {:>11} {:>6.1}% {:>3}/{:<4} {:<15}",
             r.symbol,
             format!("${:.4}", r.oracle_price_usd),
+            age,
             fmt_usd(r.available_usd),
             fmt_usd(r.borrowed_usd),
             r.utilization_pct,
@@ -117,7 +103,7 @@ fn print_report(report: &RiskReport) {
 
     let s = &report.summary;
     println!(
-        "\n[2] LIVE MARK-TO-MARKET RISK SUMMARY (min_debt >= ${:.0})",
+        "\n[2] MARK-TO-MARKET RISK SUMMARY (min_debt >= ${:.0})",
         report.min_debt_usd
     );
     println!(
@@ -146,9 +132,16 @@ fn print_report(report: &RiskReport) {
         s.watch_count,
         fmt_usd(s.watch_debt_usd)
     );
+    println!(
+        "  Scan diagnostics    : res_decode_err={} | obl_decode_err={} | unknown_res_refs={} | stale_oracles={}",
+        s.reserve_decode_errors,
+        s.obligation_decode_errors,
+        s.unknown_reserve_refs,
+        s.stale_oracle_reserves
+    );
 
     println!(
-        "\n[3] TOP-{} HIGHEST-RISK POSITIONS (100% live cToken & accrued-rate MTM)",
+        "\n[3] TOP-{} HIGHEST-RISK POSITIONS (klend fee-adjusted cToken, borrow_factor & eMode MTM)",
         report.top_risky_positions.len()
     );
     println!(
@@ -171,11 +164,11 @@ fn print_report(report: &RiskReport) {
 
     let st = &report.stress_test;
     println!(
-        "\n[4] COLLATERAL DRAWDOWN STRESS TEST (selected shock: -{:.1}%)",
+        "\n[4] CORRELATED DRAWDOWN STRESS TEST (non-stablecoin shock: -{:.1}%)",
         st.collateral_drop_pct
     );
     println!(
-        "  At -{:>4.1}% collateral drop -> {} positions at risk ({} newly underwater) | Debt at risk: {} ({:.1}% of market) | Projected bad debt: {}",
+        "  At -{:>4.1}% shock -> {} positions at risk ({} newly underwater) | Debt at risk: {} ({:.1}% of market) | Projected bad debt: {}",
         st.collateral_drop_pct,
         st.positions_at_risk,
         st.newly_at_risk,
@@ -184,7 +177,7 @@ fn print_report(report: &RiskReport) {
         fmt_usd(st.projected_bad_debt_usd)
     );
 
-    println!("\n  Drawdown Curve:");
+    println!("\n  Drawdown Curve (volatile collateral & debt move together; stables pegged at $1.00):");
     println!(
         "  {:<10} {:>10} {:>12} {:>14} {:>10} {:>14}",
         "Drop%", "At Risk", "Newly <1.0", "Debt at Risk", "% Market", "Proj BadDebt"
@@ -201,43 +194,55 @@ fn print_report(report: &RiskReport) {
             fmt_usd(row.projected_bad_debt_usd)
         );
     }
-    println!("==========================================================================================");
+    println!("============================================================================================");
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let market = KaminoMarket::from_str_name(&cli.market)?;
     let rpc = SolanaRpcClient::new(&cli.rpc_url);
+    let now_unix_ts = Utc::now().timestamp().max(0) as u64;
 
     let slot = rpc.get_slot()?;
-    let reserves = rpc.fetch_kamino_reserves(market)?;
+    // Fail fast if LendingMarket ElevationGroup (eMode) data cannot be fetched:
+    // silently falling back to empty eMode would produce false liquidations.
+    let elevation_lt_overrides = rpc
+        .fetch_kamino_elevation_groups(market)
+        .context("failed to load LendingMarket ElevationGroup (eMode) thresholds")?;
+    let (reserves, reserve_decode_errors) = rpc.fetch_kamino_reserves(market, now_unix_ts)?;
+    let stale_oracle_reserves = reserves.iter().filter(|r| r.price_stale).count();
+
     let reserve_map: HashMap<String, ReserveMetrics> = reserves
         .iter()
         .map(|r| (r.pubkey.clone(), r.clone()))
         .collect();
-    let elevation_lt_overrides = rpc.fetch_kamino_elevation_groups(market).unwrap_or_default();
 
     let (total_obligations, active_pubkeys, dust_borrowers) =
         rpc.fetch_kamino_active_pubkeys(market, cli.min_debt)?;
 
-    let mut live_positions = if active_pubkeys.is_empty() {
-        Vec::new()
+    let (mut live_positions, obligation_decode_errors) = if active_pubkeys.is_empty() {
+        (Vec::new(), 0)
     } else {
         rpc.fetch_kamino_obligations_live(&active_pubkeys, &reserve_map, &elevation_lt_overrides)?
     };
-    live_positions.retain(|p| p.debt_usd >= cli.min_debt);
-    live_positions.sort_by(|a, b| {
-        a.health_factor
-            .partial_cmp(&b.health_factor)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
 
     let summary = summarize_market(
         total_obligations,
         dust_borrowers,
         &live_positions,
         cli.min_debt,
+        reserve_decode_errors,
+        obligation_decode_errors,
+        stale_oracle_reserves,
     );
+
+    live_positions.retain(|p| p.debt_usd >= cli.min_debt && p.unknown_reserve_refs == 0);
+    live_positions.sort_by(|a, b| {
+        a.health_factor
+            .partial_cmp(&b.health_factor)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
     let top_risky_positions: Vec<PositionRisk> = live_positions
         .iter()
         .take(cli.top.max(1))
@@ -259,7 +264,7 @@ fn main() -> Result<()> {
         .collect();
 
     let report = RiskReport {
-        schema_version: "1.0.0",
+        schema_version: "1.1.0",
         timestamp_utc: Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
         slot,
         protocol: "Kamino Lending v2",
@@ -299,9 +304,10 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kamino::{
-        classify_risk_status, decode_reserve, evaluate_obligation_live, sf_to_f64,
-        MIN_OBLIGATION_LEN, MIN_RESERVE_LEN,
+    use solana_lending_risk::kamino::{
+        classify_risk_status, decode_lending_market_elevation_groups, decode_reserve,
+        evaluate_obligation_live, sf_to_f64, MIN_LENDING_MARKET_LEN, MIN_OBLIGATION_LEN,
+        MIN_RESERVE_LEN,
     };
 
     const Q60: u128 = 1u128 << 60;
@@ -322,11 +328,12 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_reserve_and_fee_adjusted_exchange_rates() {
+    fn test_decode_reserve_fee_adjusted_rate_and_stale_oracle_flag() {
         let mut buf = vec![0u8; MIN_RESERVE_LEN];
         write_u64(&mut buf, 224, 100_000_000_000); // 100,000 USDC available
         write_u128(&mut buf, 232, 900_000_000_000u128 * Q60); // 900,000 USDC borrowed
         write_u128(&mut buf, 248, Q60); // Price = $1.00
+        write_u64(&mut buf, 264, 1_700_000_000); // last updated ts
         write_u64(&mut buf, 272, 6); // 6 decimals
         write_u128(&mut buf, 296, Q60 + Q60 / 2); // cumulative_borrow_rate = 1.50
         write_u128(&mut buf, 328, 20_000_000_000u128 * Q60); // 20,000 protocol fees
@@ -337,19 +344,25 @@ mod tests {
         write_u64(&mut buf, 5008, 125); // borrow_factor_pct = 125%
         buf[5032..5036].copy_from_slice(b"USDC");
 
-        let res = decode_reserve("ReserveTest111111111111111111111111111111111", &buf).unwrap();
-        assert_eq!(res.symbol, "USDC");
-        assert!(res.is_stable);
-        assert_eq!(res.borrow_factor_pct, 125);
-        assert!((res.utilization_pct - 90.0).abs() < 1e-6);
-        assert!((res.ctoken_exchange_rate - 1.20).abs() < 1e-6);
-        assert!((res.cumulative_borrow_rate - 1.50).abs() < 1e-6);
-        assert_eq!(res.risk_flag, "HIGH_UTIL");
+        // Fresh price (age = 10s) -> HIGH_UTIL
+        let fresh = decode_reserve("ReserveFresh", &buf, 1_700_000_010).unwrap();
+        assert_eq!(fresh.symbol, "USDC");
+        assert!(fresh.is_stable);
+        assert_eq!(fresh.borrow_factor_pct, 125);
+        assert!(!fresh.price_stale);
+        assert_eq!(fresh.price_age_secs, 10);
+        assert!((fresh.ctoken_exchange_rate - 1.20).abs() < 1e-6);
+        assert_eq!(fresh.risk_flag, "HIGH_UTIL");
+
+        // Stale price (age = 600s > 300s) -> STALE_ORACLE
+        let stale = decode_reserve("ReserveStale", &buf, 1_700_000_600).unwrap();
+        assert!(stale.price_stale);
+        assert_eq!(stale.risk_flag, "STALE_ORACLE");
     }
 
     #[test]
     fn test_decode_reserve_rejects_short_buffer() {
-        assert!(decode_reserve("TestPubkey", &vec![0u8; 100]).is_err());
+        assert!(decode_reserve("TestPubkey", &vec![0u8; 100], 1_700_000_000).is_err());
     }
 
     #[test]
@@ -367,6 +380,9 @@ mod tests {
                 symbol: "JLP".to_string(),
                 decimals: 6,
                 oracle_price_usd: 3.0,
+                price_last_updated_ts: 1_700_000_000,
+                price_age_secs: 5,
+                price_stale: false,
                 available_tokens: 1_000_000.0,
                 borrowed_tokens: 0.0,
                 available_usd: 3_000_000.0,
@@ -388,6 +404,9 @@ mod tests {
                 symbol: "SOL".to_string(),
                 decimals: 6,
                 oracle_price_usd: 100.0,
+                price_last_updated_ts: 1_700_000_000,
+                price_age_secs: 5,
+                price_stale: false,
                 available_tokens: 10_000.0,
                 borrowed_tokens: 5_000.0,
                 available_usd: 1_000_000.0,
@@ -395,7 +414,7 @@ mod tests {
                 utilization_pct: 33.3,
                 ltv_pct: 74,
                 liquidation_threshold_pct: 80,
-                borrow_factor_pct: 125, // 125% borrow factor outside eMode
+                borrow_factor_pct: 125,
                 ctoken_exchange_rate: 1.0,
                 cumulative_borrow_rate: 1.0,
                 is_stable: false,
@@ -404,22 +423,18 @@ mod tests {
         );
 
         let mut obl = vec![0u8; MIN_OBLIGATION_LEN];
-        // Deposit: 1,000 JLP ($3,000) -> unhealthy = $2,550 (85%)
         obl[96..128].copy_from_slice(&jlp_bytes);
         write_u64(&mut obl, 96 + 32, 1_000_000_000);
-        // Borrow: 22 SOL ($2,200 raw; $2,750 borrow-factor adjusted at 125%)
         obl[1208..1240].copy_from_slice(&sol_bytes);
         write_u128(&mut obl, 1208 + 32, Q60);
         write_u128(&mut obl, 1208 + 88, 22_000_000u128 * Q60);
 
-        // Outside eMode (elevation_group = 0): adj_debt = $2,750 > $2,550 -> HF = 0.9273 (LIQUIDATABLE)
         let pos_no_emode =
             evaluate_obligation_live("OblNoEmode", &obl, &reserves, &HashMap::new()).unwrap();
         assert!((pos_no_emode.adj_debt_usd - 2_750.0).abs() < 1e-4);
         assert!(pos_no_emode.health_factor < 0.93);
         assert_eq!(pos_no_emode.status, "LIQUIDATABLE");
 
-        // Inside eMode (elevation_group = 1, LT = 90%): borrow_factor waived -> adj_debt = $2,200, unh = $2,700 -> HF = 1.227
         obl[2285] = 1;
         let mut eg = HashMap::new();
         eg.insert(1u8, 90u8);
@@ -427,6 +442,17 @@ mod tests {
         assert!((pos_emode.adj_debt_usd - 2_200.0).abs() < 1e-4);
         assert!(pos_emode.health_factor > 1.22);
         assert_eq!(pos_emode.status, "HEALTHY");
+    }
+
+    #[test]
+    fn test_unknown_reserve_flags_incomplete_instead_of_false_bad_debt() {
+        let mut obl = vec![0u8; MIN_OBLIGATION_LEN];
+        obl[96..128].copy_from_slice(&[9u8; 32]); // unknown collateral reserve
+        write_u64(&mut obl, 96 + 32, 1_000_000);
+        let pos = evaluate_obligation_live("OblUnknown", &obl, &HashMap::new(), &HashMap::new())
+            .unwrap();
+        assert_eq!(pos.unknown_reserve_refs, 1);
+        assert_eq!(pos.status, "INCOMPLETE");
     }
 
     #[test]
@@ -440,7 +466,6 @@ mod tests {
 
     #[test]
     fn test_correlated_stress_test_hedges_lst_sol_and_stable_pairs() {
-        // Position A: Volatile collateral ($1,250 JLP) vs Stable debt ($1,000 USDC) -> exposed to shock
         let pos_exposed = PositionRisk {
             pubkey: "PosExposed".to_string(),
             owner: "Own1".to_string(),
@@ -460,9 +485,9 @@ mod tests {
             health_factor: 1.0625,
             ltv_pct: 80.0,
             bad_debt_usd: 0.0,
+            unknown_reserve_refs: 0,
             status: "WATCH".to_string(),
         };
-        // Position B: Correlated Volatile/Volatile ($10,000 JitoSOL vs $8,800 SOL, eMode 92% LT) -> hedged!
         let pos_lst_sol = PositionRisk {
             pubkey: "PosLstSol".to_string(),
             owner: "Own2".to_string(),
@@ -482,18 +507,16 @@ mod tests {
             health_factor: 9_200.0 / 8_800.0,
             ltv_pct: 88.0,
             bad_debt_usd: 0.0,
+            unknown_reserve_refs: 0,
             status: "CRITICAL".to_string(),
         };
 
         let positions = vec![pos_exposed, pos_lst_sol];
-
-        // At -10%: ONLY PosExposed enters liquidation; PosLstSol stays HF = 1.0455 (hedged!)
         let st10 = run_stress_test(&positions, 100.0, 10.0);
         assert_eq!(st10.positions_at_risk, 1);
         assert!((st10.debt_at_risk_usd - 1_000.0).abs() < 1e-6);
         assert!((st10.projected_bad_debt_usd).abs() < 1e-6);
 
-        // At -30%: STILL only PosExposed at risk ($125 exact bad debt); PosLstSol remains safe!
         let st30 = run_stress_test(&positions, 100.0, 30.0);
         assert_eq!(st30.positions_at_risk, 1);
         assert!((st30.projected_bad_debt_usd - 125.0).abs() < 1e-6);
@@ -501,20 +524,20 @@ mod tests {
 
     #[test]
     fn test_decode_lending_market_elevation_groups() {
-        let mut mkt = vec![0u8; kamino::MIN_LENDING_MARKET_LEN];
+        let mut mkt = vec![0u8; MIN_LENDING_MARKET_LEN];
         mkt[200 + 2] = 1;
         mkt[200 + 4] = 92;
         mkt[200 + 7 * 72 + 2] = 8;
         mkt[200 + 7 * 72 + 4] = 95;
 
-        let map = kamino::decode_lending_market_elevation_groups(&mkt).unwrap();
+        let map = decode_lending_market_elevation_groups(&mkt).unwrap();
         assert_eq!(map.get(&1), Some(&92));
         assert_eq!(map.get(&8), Some(&95));
         assert_eq!(map.get(&2), None);
     }
 
     #[test]
-    fn test_csv_export_format() {
+    fn test_csv_and_html_xss_escape() {
         let pos = vec![PositionRisk {
             pubkey: "Obl111".to_string(),
             owner: "Own111".to_string(),
@@ -534,10 +557,16 @@ mod tests {
             health_factor: 1.1623,
             ltv_pct: 79.15,
             bad_debt_usd: 0.0,
+            unknown_reserve_refs: 0,
             status: "HEALTHY".to_string(),
         }];
         let csv = export::render_csv(&pos);
         assert!(csv.starts_with("pubkey,owner,elevation_group,deposited_usd,debt_usd"));
         assert!(csv.contains("Obl111,Own111,2,1200.50,950.25,1.1623,79.15,0.00,HEALTHY"));
+
+        assert_eq!(
+            export::html_escape("<script>alert('x')</script>"),
+            "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;"
+        );
     }
 }

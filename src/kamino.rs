@@ -78,6 +78,9 @@ pub struct ReserveMetrics {
     pub symbol: String,
     pub decimals: u8,
     pub oracle_price_usd: f64,
+    pub price_last_updated_ts: u64,
+    pub price_age_secs: u64,
+    pub price_stale: bool,
     pub available_tokens: f64,
     pub borrowed_tokens: f64,
     pub available_usd: f64,
@@ -91,6 +94,9 @@ pub struct ReserveMetrics {
     pub is_stable: bool,
     pub risk_flag: String,
 }
+
+/// Threshold in seconds after which a Reserve-cached oracle price is flagged as stale.
+pub const STALE_PRICE_THRESHOLD_SECS: u64 = 300;
 
 /// Classify whether a reserve symbol is a fiat-pegged stablecoin for correlated drawdown stress-testing.
 pub fn is_stable_symbol(sym: &str) -> bool {
@@ -144,7 +150,8 @@ pub fn decode_lending_market_elevation_groups(data: &[u8]) -> Result<HashMap<u8,
 pub const MIN_RESERVE_LEN: usize = 5064;
 
 /// Decode a Kamino Lending `Reserve` account from raw on-chain bytes.
-pub fn decode_reserve(pubkey: &str, data: &[u8]) -> Result<ReserveMetrics> {
+/// `now_unix_ts` is used to compute Reserve-cached oracle price age and staleness.
+pub fn decode_reserve(pubkey: &str, data: &[u8], now_unix_ts: u64) -> Result<ReserveMetrics> {
     if data.len() < MIN_RESERVE_LEN {
         bail!(
             "Reserve account {} too short: {} bytes (need >= {})",
@@ -157,6 +164,12 @@ pub fn decode_reserve(pubkey: &str, data: &[u8]) -> Result<ReserveMetrics> {
     let available_raw = read_u64_le(data, 224)?;
     let borrowed_sf = read_u128_le(data, 232)?;
     let price_sf = read_u128_le(data, 248)?;
+    let price_last_updated_ts = read_u64_le(data, 264)?;
+    let price_age_secs = if price_last_updated_ts > 0 {
+        now_unix_ts.saturating_sub(price_last_updated_ts)
+    } else {
+        0
+    };
     let decimals_u64 = read_u64_le(data, 272)?;
     let decimals = u8::try_from(decimals_u64).unwrap_or(6);
 
@@ -213,8 +226,14 @@ pub fn decode_reserve(pubkey: &str, data: &[u8]) -> Result<ReserveMetrics> {
         0.0
     };
 
+    let price_stale = price_last_updated_ts > 0
+        && price_age_secs > STALE_PRICE_THRESHOLD_SECS
+        && (borrowed_usd > 100.0 || available_usd > 1_000.0);
+
     let risk_flag = if borrowed_usd > 1_000.0 && available_tokens <= 0.0 {
         "ILLIQUID".to_string()
+    } else if price_stale {
+        "STALE_ORACLE".to_string()
     } else if utilization_pct >= 95.0 {
         "CRITICAL_UTIL".to_string()
     } else if utilization_pct >= 88.0 {
@@ -232,6 +251,9 @@ pub fn decode_reserve(pubkey: &str, data: &[u8]) -> Result<ReserveMetrics> {
         symbol,
         decimals,
         oracle_price_usd,
+        price_last_updated_ts,
+        price_age_secs,
+        price_stale,
         available_tokens,
         borrowed_tokens,
         available_usd,
@@ -279,6 +301,7 @@ pub struct PositionRisk {
     pub health_factor: f64,
     pub ltv_pct: f64,
     pub bad_debt_usd: f64,
+    pub unknown_reserve_refs: usize,
     pub status: String,
 }
 
@@ -331,6 +354,7 @@ pub fn evaluate_obligation_live(
     let mut stable_collateral_usd = 0.0;
     let mut volatile_unhealthy_usd = 0.0;
     let mut stable_unhealthy_usd = 0.0;
+    let mut unknown_reserve_refs = 0usize;
     for i in 0..8 {
         let off = 96 + i * 136;
         let deposited_ctokens = read_u64_le(data, off + 32)?;
@@ -351,6 +375,8 @@ pub fn evaluate_obligation_live(
                 volatile_collateral_usd += val_usd;
                 volatile_unhealthy_usd += unh_usd;
             }
+        } else {
+            unknown_reserve_refs += 1;
         }
     }
     let deposited_usd = volatile_collateral_usd + stable_collateral_usd;
@@ -393,6 +419,8 @@ pub fn evaluate_obligation_live(
                 volatile_debt_usd += raw_val_usd;
                 volatile_adj_debt_usd += adj_val_usd;
             }
+        } else {
+            unknown_reserve_refs += 1;
         }
     }
     let debt_usd = volatile_debt_usd + stable_debt_usd;
@@ -411,7 +439,11 @@ pub fn evaluate_obligation_live(
         0.0
     };
     let bad_debt_usd = (debt_usd - deposited_usd).max(0.0);
-    let status = classify_risk_status(health_factor, deposited_usd, debt_usd).to_string();
+    let status = if unknown_reserve_refs > 0 {
+        "INCOMPLETE".to_string()
+    } else {
+        classify_risk_status(health_factor, deposited_usd, debt_usd).to_string()
+    };
 
     Ok(PositionRisk {
         pubkey: pubkey.to_string(),
@@ -432,6 +464,7 @@ pub fn evaluate_obligation_live(
         health_factor,
         ltv_pct,
         bad_debt_usd,
+        unknown_reserve_refs,
         status,
     })
 }
