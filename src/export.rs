@@ -119,14 +119,20 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         ));
     }
 
-    // Compact numeric array for instant client-side drawdown simulation: [deposited_usd, debt_usd, hf]
-    let compact_positions: Vec<[f64; 3]> = all_positions
+    // Compact numeric array for correlated client-side drawdown simulation:
+    // [vol_coll, stab_coll, vol_unh, stab_unh, vol_debt, stab_debt, vol_adj_debt, stab_adj_debt]
+    let compact_positions: Vec<[f64; 8]> = all_positions
         .iter()
         .map(|p| {
             [
-                (p.deposited_usd * 100.0).round() / 100.0,
-                (p.debt_usd * 100.0).round() / 100.0,
-                (p.health_factor * 10000.0).round() / 10000.0,
+                (p.volatile_collateral_usd * 100.0).round() / 100.0,
+                (p.stable_collateral_usd * 100.0).round() / 100.0,
+                (p.volatile_unhealthy_usd * 100.0).round() / 100.0,
+                (p.stable_unhealthy_usd * 100.0).round() / 100.0,
+                (p.volatile_debt_usd * 100.0).round() / 100.0,
+                (p.stable_debt_usd * 100.0).round() / 100.0,
+                (p.volatile_adj_debt_usd * 100.0).round() / 100.0,
+                (p.stable_adj_debt_usd * 100.0).round() / 100.0,
             ]
         })
         .collect();
@@ -261,13 +267,17 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
     const factor = 1 - dropPct / 100;
     let totalDebt = 0, atRisk = 0, riskDebt = 0, badDebt = 0;
     for (let i = 0; i < POSITIONS.length; i++) {{
-      const coll = POSITIONS[i][0], debt = POSITIONS[i][1], hf = POSITIONS[i][2];
-      totalDebt += debt;
-      if (hf * factor < 1.0) {{
+      const [vc, sc, vu, su, vd, sd, vad, sad] = POSITIONS[i];
+      totalDebt += (vd + sd);
+      const stressedUnh = su + vu * factor;
+      const stressedAdj = sad + vad * factor;
+      const stressedHf = stressedAdj > 0 ? (stressedUnh / stressedAdj) : 999;
+      if (stressedHf < 1.0) {{
         atRisk++;
-        riskDebt += debt;
-        const sc = coll * factor;
-        if (sc < debt) badDebt += (debt - sc);
+        const stressedRawDebt = sd + vd * factor;
+        const stressedColl = sc + vc * factor;
+        riskDebt += stressedRawDebt;
+        if (stressedColl < stressedRawDebt) badDebt += (stressedRawDebt - stressedColl);
       }}
     }}
     document.getElementById('dropLabel').textContent = '-' + dropPct + '%';

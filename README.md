@@ -17,12 +17,10 @@
 
 ## Why This Exists
 
-Solana lending protocols (Kamino Lending, Marginfi v2) secure billions of dollars in TVL at 400ms slot finality. Today, granular visibility into reserve utilization spikes, near-insolvent borrower clusters, bad-debt formation, and drawdown sensitivity is largely confined to closed-source proprietary desks.
-
-`solana-lending-risk` is a **100% open-source public good (MIT)** built to strengthen **Solana ecosystem decentralization**:
-- **Zero Paid API Keys:** Runs read-only against the free public Solana mainnet RPC out of the box.
-- **100% Live Mark-to-Market Math:** Never relies on stale cached USD fields or borrow-factor-inflated obligation totals - recomputes every position directly from raw on-chain `cToken` exchange rates, accrued `cumulative_borrow_rate` ratios, `ElevationGroup` (eMode) thresholds, and live reserve oracle prices.
-- **Instant Drawdown Stress-Testing:** Quantifies liquidation cliffs and projected bad debt across `-5%` to `-40%` collateral shocks in both terminal tables and an interactive browser dashboard.
+Kamino already offers a public risk dashboard (KRAF), and institutional risk firms publish periodic reports. However, Solana developers and independent risk researchers still lack a **100% open-source (MIT), scriptable Rust toolkit** that combines direct binary decoding, CI/CD automation, multi-protocol coverage (Kamino + planned Marginfi v2), and 400ms slot-level historical liquidation replay:
+- **Zero Paid API Keys (Live Mode):** Runs read-only against the free public Solana mainnet RPC out of the box.
+- **`klend`-Aligned Mark-to-Market Math:** Recomputes positions directly from raw `Obligation` slots using fee-adjusted `cToken` exchange rates (`available + borrowed - protocol/referrer fees`), accrued `cumulative_borrow_rate`, `borrow_factor_pct` (applied outside eMode and waived inside eMode), `ElevationGroup` liquidation thresholds, and Reserve-cached oracle prices.
+- **Correlated Drawdown Stress-Testing:** Shocks non-stablecoin collateral and non-stablecoin debt together while keeping stablecoins pegged, so correlated pairs (`JitoSOL/SOL`, `USDC/USDT`) stay naturally hedged instead of generating false liquidations.
 
 ---
 
@@ -145,7 +143,7 @@ Cs4fRz..qPAE     1.0715   79.3%      $628.35      $498.47      $0.00 WATCH
 cargo test
 ```
 
-Includes unit & regression tests covering U68F60 (Q68.60) fixed-point precision, `Reserve` cToken exchange rate & borrow rate decoding, `LendingMarket` `ElevationGroup` (eMode) parsing, stale cached borrow-factor inflation regression, drawdown bad-debt math, and CSV export.
+Includes unit & regression tests covering U68F60 (Q68.60) fixed-point precision, fee-adjusted `Reserve` cToken exchange rates & `borrow_factor_pct`, `LendingMarket` `ElevationGroup` (eMode) parsing, `klend` borrow-factor enforcement outside eMode vs. waiver in eMode, correlated `LST/SOL` stress-testing, and CSV export.
 
 ---
 

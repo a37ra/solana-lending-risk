@@ -92,12 +92,13 @@ pub fn summarize_market(
     }
 }
 
-/// Simulate a uniform collateral price drawdown of `drop_pct` (0..99) across all live positions.
+/// Simulate a correlated non-stablecoin market drawdown of `drop_pct` (0..99) across all positions.
 ///
-/// Under a collateral shock `d = drop_pct / 100`:
-/// - `stressed_collateral = deposited_usd * (1 - d)`
-/// - `stressed_hf = health_factor * (1 - d)`
-/// - Exact projected bad debt = `max(0, debt_usd - stressed_collateral)`.
+/// Under a market shock `d = drop_pct / 100` (`factor = 1 - d`):
+/// - Non-stablecoin collateral AND non-stablecoin debt both scale by `factor`, so correlated pairs
+///   (such as `JitoSOL / SOL` or `ETH / ETH`) stay naturally hedged instead of triggering false liquidations.
+/// - Stablecoin collateral AND stablecoin debt remain pegged at `1.0`, so `USDC / USDT` stays neutral.
+/// - Exact projected bad debt = `max(0, stressed_raw_debt - stressed_collateral)`.
 pub fn run_stress_test(
     positions: &[PositionRisk],
     min_debt_usd: f64,
@@ -118,17 +119,25 @@ pub fn run_stress_test(
         }
         total_active_debt += p.debt_usd;
 
-        let stressed_hf = p.health_factor * factor;
+        let stressed_unh = p.stable_unhealthy_usd + p.volatile_unhealthy_usd * factor;
+        let stressed_adj_debt = p.stable_adj_debt_usd + p.volatile_adj_debt_usd * factor;
+        let stressed_hf = if stressed_adj_debt > 0.0 {
+            stressed_unh / stressed_adj_debt
+        } else {
+            999.0
+        };
+
         if stressed_hf < 1.0 {
             positions_at_risk += 1;
             if p.health_factor >= 1.0 {
                 newly_at_risk += 1;
             }
-            debt_at_risk_usd += p.debt_usd;
+            let stressed_raw_debt = p.stable_debt_usd + p.volatile_debt_usd * factor;
+            let stressed_coll = p.stable_collateral_usd + p.volatile_collateral_usd * factor;
+            debt_at_risk_usd += stressed_raw_debt;
 
-            let stressed_collateral_usd = p.deposited_usd * factor;
-            if stressed_collateral_usd < p.debt_usd {
-                projected_bad_debt_usd += p.debt_usd - stressed_collateral_usd;
+            if stressed_coll < stressed_raw_debt {
+                projected_bad_debt_usd += stressed_raw_debt - stressed_coll;
             }
         }
     }

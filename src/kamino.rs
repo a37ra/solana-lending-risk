@@ -71,7 +71,7 @@ fn read_u128_le(buf: &[u8], offset: usize) -> Result<u128> {
     Ok(u128::from_le_bytes(slice.try_into().unwrap()))
 }
 
-/// Decoded live on-chain state of a Kamino Lending `Reserve` account.
+/// Decoded on-chain state of a Kamino Lending `Reserve` account.
 #[derive(Debug, Clone, Serialize)]
 pub struct ReserveMetrics {
     pub pubkey: String,
@@ -85,9 +85,33 @@ pub struct ReserveMetrics {
     pub utilization_pct: f64,
     pub ltv_pct: u8,
     pub liquidation_threshold_pct: u8,
+    pub borrow_factor_pct: u64,
     pub ctoken_exchange_rate: f64,
     pub cumulative_borrow_rate: f64,
+    pub is_stable: bool,
     pub risk_flag: String,
+}
+
+/// Classify whether a reserve symbol is a fiat-pegged stablecoin for correlated drawdown stress-testing.
+pub fn is_stable_symbol(sym: &str) -> bool {
+    let s = sym.trim().to_ascii_uppercase();
+    matches!(
+        s.as_str(),
+        "USDC"
+            | "USDT"
+            | "PYUSD"
+            | "USDG"
+            | "USDS"
+            | "USD1"
+            | "FDUSD"
+            | "CASH"
+            | "UXD"
+            | "USDH"
+            | "DAI"
+            | "EURC"
+            | "USDC 5M 3%"
+            | "USDC 15M 5%"
+    ) || s.starts_with("USDC ")
 }
 
 /// Minimum byte length of a Kamino `LendingMarket` account covering all 32 `ElevationGroup` slots.
@@ -139,8 +163,18 @@ pub fn decode_reserve(pubkey: &str, data: &[u8]) -> Result<ReserveMetrics> {
     let cum_borrow_rate_raw = read_u128_le(data, 296)?;
     let cumulative_borrow_rate = sf_to_f64(cum_borrow_rate_raw).max(1.0);
 
+    // Exact klend ReserveLiquidity::total_supply() subtracts protocol & referrer fees:
+    // offsets 328 (accumulated_protocol_fees_sf), 344 (accumulated_referrer_fees_sf), 360 (pending_referrer_fees_sf)
+    let proto_fees = sf_to_f64(read_u128_le(data, 328)?);
+    let ref_fees = sf_to_f64(read_u128_le(data, 344)?);
+    let pending_ref_fees = sf_to_f64(read_u128_le(data, 360)?);
+
     let ctoken_supply_raw = read_u64_le(data, 2592)?;
-    let total_liq_raw = (available_raw as f64) + sf_to_f64(borrowed_sf);
+    let total_liq_raw = ((available_raw as f64) + sf_to_f64(borrowed_sf)
+        - proto_fees
+        - ref_fees
+        - pending_ref_fees)
+        .max(0.0);
     let ctoken_exchange_rate = if ctoken_supply_raw > 0 && total_liq_raw > 0.0 {
         total_liq_raw / (ctoken_supply_raw as f64)
     } else {
@@ -149,6 +183,7 @@ pub fn decode_reserve(pubkey: &str, data: &[u8]) -> Result<ReserveMetrics> {
 
     let ltv_pct = data[4872];
     let liquidation_threshold_pct = data[4873];
+    let borrow_factor_pct = read_u64_le(data, 5008)?.max(100);
 
     let name_bytes = &data[5032..5064];
     let end = name_bytes
@@ -190,6 +225,8 @@ pub fn decode_reserve(pubkey: &str, data: &[u8]) -> Result<ReserveMetrics> {
         "OK".to_string()
     };
 
+    let is_stable = is_stable_symbol(&symbol);
+
     Ok(ReserveMetrics {
         pubkey: pubkey.to_string(),
         symbol,
@@ -202,8 +239,10 @@ pub fn decode_reserve(pubkey: &str, data: &[u8]) -> Result<ReserveMetrics> {
         utilization_pct,
         ltv_pct,
         liquidation_threshold_pct,
+        borrow_factor_pct,
         ctoken_exchange_rate,
         cumulative_borrow_rate,
+        is_stable,
         risk_flag,
     })
 }
@@ -217,8 +256,9 @@ pub fn decode_slice_cached_debt_usd(slice: &[u8]) -> Result<f64> {
     Ok(sf_to_f64(read_u128_le(slice, 0)?).max(sf_to_f64(read_u128_le(slice, 16)?)))
 }
 
-/// Live mark-to-market position risk recomputed from raw `Obligation` deposits/borrows
-/// and current `Reserve` oracle prices, cToken exchange rates, and accrued borrow rates.
+/// Mark-to-market position risk recomputed from raw `Obligation` deposits/borrows
+/// and `Reserve` state (fee-adjusted cToken exchange rates, accrued borrow rates,
+/// `ElevationGroup` eMode overrides, and `borrow_factor_pct` outside eMode).
 #[derive(Debug, Clone, Serialize)]
 pub struct PositionRisk {
     pub pubkey: String,
@@ -226,7 +266,16 @@ pub struct PositionRisk {
     pub elevation_group: u8,
     pub deposited_usd: f64,
     pub debt_usd: f64,
+    pub adj_debt_usd: f64,
     pub unhealthy_borrow_usd: f64,
+    pub volatile_collateral_usd: f64,
+    pub stable_collateral_usd: f64,
+    pub volatile_unhealthy_usd: f64,
+    pub stable_unhealthy_usd: f64,
+    pub volatile_debt_usd: f64,
+    pub stable_debt_usd: f64,
+    pub volatile_adj_debt_usd: f64,
+    pub stable_adj_debt_usd: f64,
     pub health_factor: f64,
     pub ltv_pct: f64,
     pub bad_debt_usd: f64,
@@ -278,8 +327,10 @@ pub fn evaluate_obligation_live(
     };
 
     // Decode all 8 ObligationCollateral slots (offset 96, stride 136 bytes)
-    let mut deposited_usd = 0.0;
-    let mut unhealthy_borrow_usd = 0.0;
+    let mut volatile_collateral_usd = 0.0;
+    let mut stable_collateral_usd = 0.0;
+    let mut volatile_unhealthy_usd = 0.0;
+    let mut stable_unhealthy_usd = 0.0;
     for i in 0..8 {
         let off = 96 + i * 136;
         let deposited_ctokens = read_u64_le(data, off + 32)?;
@@ -292,13 +343,26 @@ pub fn evaluate_obligation_live(
             let underlying_tokens = (deposited_ctokens as f64) * r.ctoken_exchange_rate / scale;
             let val_usd = underlying_tokens * r.oracle_price_usd;
             let lt_pct = eg_lt_override.unwrap_or(r.liquidation_threshold_pct) as f64;
-            deposited_usd += val_usd;
-            unhealthy_borrow_usd += val_usd * (lt_pct / 100.0);
+            let unh_usd = val_usd * (lt_pct / 100.0);
+            if r.is_stable {
+                stable_collateral_usd += val_usd;
+                stable_unhealthy_usd += unh_usd;
+            } else {
+                volatile_collateral_usd += val_usd;
+                volatile_unhealthy_usd += unh_usd;
+            }
         }
     }
+    let deposited_usd = volatile_collateral_usd + stable_collateral_usd;
+    let unhealthy_borrow_usd = volatile_unhealthy_usd + stable_unhealthy_usd;
 
     // Decode all 5 ObligationLiquidity slots (offset 1208, stride 200 bytes)
-    let mut debt_usd = 0.0;
+    // Per klend: borrow_factor_pct applies to liquidation health outside eMode (elevation_group == 0)
+    // and is waived (100%) inside eMode (elevation_group > 0).
+    let mut volatile_debt_usd = 0.0;
+    let mut stable_debt_usd = 0.0;
+    let mut volatile_adj_debt_usd = 0.0;
+    let mut stable_adj_debt_usd = 0.0;
     for i in 0..5 {
         let off = 1208 + i * 200;
         let borrowed_amount_sf = read_u128_le(data, off + 88)?;
@@ -315,12 +379,27 @@ pub fn evaluate_obligation_live(
                 1.0
             };
             let accrued_tokens = (sf_to_f64(borrowed_amount_sf) * rate_ratio) / scale;
-            debt_usd += accrued_tokens * r.oracle_price_usd;
+            let raw_val_usd = accrued_tokens * r.oracle_price_usd;
+            let bf_mult = if elevation_group == 0 {
+                (r.borrow_factor_pct.max(100) as f64) / 100.0
+            } else {
+                1.0
+            };
+            let adj_val_usd = raw_val_usd * bf_mult;
+            if r.is_stable {
+                stable_debt_usd += raw_val_usd;
+                stable_adj_debt_usd += adj_val_usd;
+            } else {
+                volatile_debt_usd += raw_val_usd;
+                volatile_adj_debt_usd += adj_val_usd;
+            }
         }
     }
+    let debt_usd = volatile_debt_usd + stable_debt_usd;
+    let adj_debt_usd = volatile_adj_debt_usd + stable_adj_debt_usd;
 
-    let health_factor = if debt_usd > 0.0 {
-        unhealthy_borrow_usd / debt_usd
+    let health_factor = if adj_debt_usd > 0.0 {
+        unhealthy_borrow_usd / adj_debt_usd
     } else {
         999.0
     };
@@ -340,7 +419,16 @@ pub fn evaluate_obligation_live(
         elevation_group,
         deposited_usd,
         debt_usd,
+        adj_debt_usd,
         unhealthy_borrow_usd,
+        volatile_collateral_usd,
+        stable_collateral_usd,
+        volatile_unhealthy_usd,
+        stable_unhealthy_usd,
+        volatile_debt_usd,
+        stable_debt_usd,
+        volatile_adj_debt_usd,
+        stable_adj_debt_usd,
         health_factor,
         ltv_pct,
         bad_debt_usd,

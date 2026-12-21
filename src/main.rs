@@ -322,22 +322,27 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_reserve_and_exchange_rates() {
+    fn test_decode_reserve_and_fee_adjusted_exchange_rates() {
         let mut buf = vec![0u8; MIN_RESERVE_LEN];
         write_u64(&mut buf, 224, 100_000_000_000); // 100,000 USDC available
         write_u128(&mut buf, 232, 900_000_000_000u128 * Q60); // 900,000 USDC borrowed
         write_u128(&mut buf, 248, Q60); // Price = $1.00
         write_u64(&mut buf, 272, 6); // 6 decimals
         write_u128(&mut buf, 296, Q60 + Q60 / 2); // cumulative_borrow_rate = 1.50
-        write_u64(&mut buf, 2592, 800_000_000_000); // cToken supply -> exchange rate = 1.25
+        write_u128(&mut buf, 328, 20_000_000_000u128 * Q60); // 20,000 protocol fees
+        write_u128(&mut buf, 344, 20_000_000_000u128 * Q60); // 20,000 referrer fees
+        write_u64(&mut buf, 2592, 800_000_000_000); // cToken supply -> (1,000k - 40k)/800k = 1.20
         buf[4872] = 80;
         buf[4873] = 85;
+        write_u64(&mut buf, 5008, 125); // borrow_factor_pct = 125%
         buf[5032..5036].copy_from_slice(b"USDC");
 
         let res = decode_reserve("ReserveTest111111111111111111111111111111111", &buf).unwrap();
         assert_eq!(res.symbol, "USDC");
+        assert!(res.is_stable);
+        assert_eq!(res.borrow_factor_pct, 125);
         assert!((res.utilization_pct - 90.0).abs() < 1e-6);
-        assert!((res.ctoken_exchange_rate - 1.25).abs() < 1e-6);
+        assert!((res.ctoken_exchange_rate - 1.20).abs() < 1e-6);
         assert!((res.cumulative_borrow_rate - 1.50).abs() < 1e-6);
         assert_eq!(res.risk_flag, "HIGH_UTIL");
     }
@@ -348,13 +353,11 @@ mod tests {
     }
 
     #[test]
-    fn test_live_mtm_ignores_stale_cached_borrow_factor_inflation() {
-        // Reproduces real Kamino JLP/USDC position where cached fields show false HF < 1.0
-        // due to borrow_factor inflation, while live cToken + accrued borrow rate HF is ~1.073.
+    fn test_klend_borrow_factor_applied_outside_emode_and_waived_in_emode() {
         let jlp_bytes = [1u8; 32];
-        let usdc_bytes = [2u8; 32];
+        let sol_bytes = [2u8; 32];
         let jlp_pk = bs58::encode(&jlp_bytes).into_string();
-        let usdc_pk = bs58::encode(&usdc_bytes).into_string();
+        let sol_pk = bs58::encode(&sol_bytes).into_string();
 
         let mut reserves = HashMap::new();
         reserves.insert(
@@ -363,56 +366,67 @@ mod tests {
                 pubkey: jlp_pk,
                 symbol: "JLP".to_string(),
                 decimals: 6,
-                oracle_price_usd: 3.243554,
-                available_tokens: 8_000_000.0,
+                oracle_price_usd: 3.0,
+                available_tokens: 1_000_000.0,
                 borrowed_tokens: 0.0,
-                available_usd: 25_948_432.0,
+                available_usd: 3_000_000.0,
                 borrowed_usd: 0.0,
                 utilization_pct: 0.0,
-                ltv_pct: 84,
+                ltv_pct: 80,
                 liquidation_threshold_pct: 85,
-                ctoken_exchange_rate: 1.000002,
+                borrow_factor_pct: 100,
+                ctoken_exchange_rate: 1.0,
                 cumulative_borrow_rate: 1.0,
+                is_stable: false,
                 risk_flag: "COLLATERAL_ONLY".to_string(),
             },
         );
         reserves.insert(
-            usdc_pk.clone(),
+            sol_pk.clone(),
             ReserveMetrics {
-                pubkey: usdc_pk,
-                symbol: "USDC".to_string(),
+                pubkey: sol_pk,
+                symbol: "SOL".to_string(),
                 decimals: 6,
-                oracle_price_usd: 0.999766,
-                available_tokens: 1_500_000.0,
-                borrowed_tokens: 13_480_000.0,
-                available_usd: 1_499_649.0,
-                borrowed_usd: 13_476_845.0,
-                utilization_pct: 90.0,
-                ltv_pct: 0,
-                liquidation_threshold_pct: 0,
-                ctoken_exchange_rate: 1.21329,
-                cumulative_borrow_rate: 1.412807,
-                risk_flag: "HIGH_UTIL".to_string(),
+                oracle_price_usd: 100.0,
+                available_tokens: 10_000.0,
+                borrowed_tokens: 5_000.0,
+                available_usd: 1_000_000.0,
+                borrowed_usd: 500_000.0,
+                utilization_pct: 33.3,
+                ltv_pct: 74,
+                liquidation_threshold_pct: 80,
+                borrow_factor_pct: 125, // 125% borrow factor outside eMode
+                ctoken_exchange_rate: 1.0,
+                cumulative_borrow_rate: 1.0,
+                is_stable: false,
+                risk_flag: "OK".to_string(),
             },
         );
 
         let mut obl = vec![0u8; MIN_OBLIGATION_LEN];
-        // Deposit 0: 3,782.324591 JLP cTokens
+        // Deposit: 1,000 JLP ($3,000) -> unhealthy = $2,550 (85%)
         obl[96..128].copy_from_slice(&jlp_bytes);
-        write_u64(&mut obl, 96 + 32, 3_782_324_591);
-        // Borrow 0: 9,703.566372 USDC at rate 1.410192
-        obl[1208..1240].copy_from_slice(&usdc_bytes);
-        write_u128(&mut obl, 1208 + 32, (1.410192 * (Q60 as f64)) as u128);
-        write_u128(&mut obl, 1208 + 88, 9_703_566_372u128 * Q60);
-        // Poison cached USD summary fields with inflated borrow_factor debt ($10,781 > $10,628)
-        write_u128(&mut obl, 2208, 10_781u128 * Q60);
-        write_u128(&mut obl, 2256, 10_628u128 * Q60);
+        write_u64(&mut obl, 96 + 32, 1_000_000_000);
+        // Borrow: 22 SOL ($2,200 raw; $2,750 borrow-factor adjusted at 125%)
+        obl[1208..1240].copy_from_slice(&sol_bytes);
+        write_u128(&mut obl, 1208 + 32, Q60);
+        write_u128(&mut obl, 1208 + 88, 22_000_000u128 * Q60);
 
-        let pos = evaluate_obligation_live("OblTest", &obl, &reserves, &HashMap::new()).unwrap();
-        assert!(pos.health_factor > 1.07 && pos.health_factor < 1.08);
-        assert!(pos.ltv_pct > 79.0 && pos.ltv_pct < 79.5);
-        assert_eq!(pos.status, "WATCH");
-        assert_eq!(pos.bad_debt_usd, 0.0);
+        // Outside eMode (elevation_group = 0): adj_debt = $2,750 > $2,550 -> HF = 0.9273 (LIQUIDATABLE)
+        let pos_no_emode =
+            evaluate_obligation_live("OblNoEmode", &obl, &reserves, &HashMap::new()).unwrap();
+        assert!((pos_no_emode.adj_debt_usd - 2_750.0).abs() < 1e-4);
+        assert!(pos_no_emode.health_factor < 0.93);
+        assert_eq!(pos_no_emode.status, "LIQUIDATABLE");
+
+        // Inside eMode (elevation_group = 1, LT = 90%): borrow_factor waived -> adj_debt = $2,200, unh = $2,700 -> HF = 1.227
+        obl[2285] = 1;
+        let mut eg = HashMap::new();
+        eg.insert(1u8, 90u8);
+        let pos_emode = evaluate_obligation_live("OblEmode", &obl, &reserves, &eg).unwrap();
+        assert!((pos_emode.adj_debt_usd - 2_200.0).abs() < 1e-4);
+        assert!(pos_emode.health_factor > 1.22);
+        assert_eq!(pos_emode.status, "HEALTHY");
     }
 
     #[test]
@@ -425,34 +439,61 @@ mod tests {
     }
 
     #[test]
-    fn test_stress_test_drawdown_exact_bad_debt() {
-        let mk_pos = |pk: &str, coll: f64, debt: f64| PositionRisk {
-            pubkey: pk.to_string(),
-            owner: "Owner111".to_string(),
+    fn test_correlated_stress_test_hedges_lst_sol_and_stable_pairs() {
+        // Position A: Volatile collateral ($1,250 JLP) vs Stable debt ($1,000 USDC) -> exposed to shock
+        let pos_exposed = PositionRisk {
+            pubkey: "PosExposed".to_string(),
+            owner: "Own1".to_string(),
             elevation_group: 0,
-            deposited_usd: coll,
-            debt_usd: debt,
-            unhealthy_borrow_usd: coll * 0.85,
-            health_factor: (coll * 0.85) / debt,
-            ltv_pct: (debt / coll) * 100.0,
-            bad_debt_usd: (debt - coll).max(0.0),
+            deposited_usd: 1_250.0,
+            debt_usd: 1_000.0,
+            adj_debt_usd: 1_000.0,
+            unhealthy_borrow_usd: 1_062.5,
+            volatile_collateral_usd: 1_250.0,
+            stable_collateral_usd: 0.0,
+            volatile_unhealthy_usd: 1_062.5,
+            stable_unhealthy_usd: 0.0,
+            volatile_debt_usd: 0.0,
+            stable_debt_usd: 1_000.0,
+            volatile_adj_debt_usd: 0.0,
+            stable_adj_debt_usd: 1_000.0,
+            health_factor: 1.0625,
+            ltv_pct: 80.0,
+            bad_debt_usd: 0.0,
             status: "WATCH".to_string(),
         };
+        // Position B: Correlated Volatile/Volatile ($10,000 JitoSOL vs $8,800 SOL, eMode 92% LT) -> hedged!
+        let pos_lst_sol = PositionRisk {
+            pubkey: "PosLstSol".to_string(),
+            owner: "Own2".to_string(),
+            elevation_group: 1,
+            deposited_usd: 10_000.0,
+            debt_usd: 8_800.0,
+            adj_debt_usd: 8_800.0,
+            unhealthy_borrow_usd: 9_200.0,
+            volatile_collateral_usd: 10_000.0,
+            stable_collateral_usd: 0.0,
+            volatile_unhealthy_usd: 9_200.0,
+            stable_unhealthy_usd: 0.0,
+            volatile_debt_usd: 8_800.0,
+            stable_debt_usd: 0.0,
+            volatile_adj_debt_usd: 8_800.0,
+            stable_adj_debt_usd: 0.0,
+            health_factor: 9_200.0 / 8_800.0,
+            ltv_pct: 88.0,
+            bad_debt_usd: 0.0,
+            status: "CRITICAL".to_string(),
+        };
 
-        let positions = vec![
-            // Collateral $1,250, Debt $1,000 -> HF = 1.0625
-            // At -10%: coll=$1,125, HF=0.95625 (at risk, $0 bad debt)
-            // At -30%: coll=$875, HF=0.74375 (at risk, $125 exact bad debt)
-            mk_pos("PosA", 1_250.0, 1_000.0),
-            mk_pos("PosB", 3_000.0, 1_500.0),
-        ];
+        let positions = vec![pos_exposed, pos_lst_sol];
 
+        // At -10%: ONLY PosExposed enters liquidation; PosLstSol stays HF = 1.0455 (hedged!)
         let st10 = run_stress_test(&positions, 100.0, 10.0);
         assert_eq!(st10.positions_at_risk, 1);
-        assert_eq!(st10.newly_at_risk, 1);
         assert!((st10.debt_at_risk_usd - 1_000.0).abs() < 1e-6);
         assert!((st10.projected_bad_debt_usd).abs() < 1e-6);
 
+        // At -30%: STILL only PosExposed at risk ($125 exact bad debt); PosLstSol remains safe!
         let st30 = run_stress_test(&positions, 100.0, 30.0);
         assert_eq!(st30.positions_at_risk, 1);
         assert!((st30.projected_bad_debt_usd - 125.0).abs() < 1e-6);
@@ -480,7 +521,16 @@ mod tests {
             elevation_group: 2,
             deposited_usd: 1200.5,
             debt_usd: 950.25,
+            adj_debt_usd: 950.25,
             unhealthy_borrow_usd: 1104.46,
+            volatile_collateral_usd: 1200.5,
+            stable_collateral_usd: 0.0,
+            volatile_unhealthy_usd: 1104.46,
+            stable_unhealthy_usd: 0.0,
+            volatile_debt_usd: 0.0,
+            stable_debt_usd: 950.25,
+            volatile_adj_debt_usd: 0.0,
+            stable_adj_debt_usd: 950.25,
             health_factor: 1.1623,
             ltv_pct: 79.15,
             bad_debt_usd: 0.0,
