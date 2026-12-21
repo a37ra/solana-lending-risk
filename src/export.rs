@@ -63,17 +63,17 @@ fn fmt_usd_html(val: f64) -> String {
     }
 }
 
-/// Render a standalone, self-contained dark-mode interactive HTML risk dashboard
+/// Render a sleek, self-contained Solana dark-mode interactive HTML risk dashboard
 /// suitable for local viewing or publishing directly via GitHub Pages (`docs/index.html`).
 pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]) -> String {
     let mut reserve_rows = String::new();
     for r in &report.reserves {
-        let bar_color = if r.utilization_pct >= 95.0 {
-            "#ef4444"
+        let bar_grad = if r.utilization_pct >= 95.0 {
+            "linear-gradient(90deg, #ef4444, #fb7185)"
         } else if r.utilization_pct >= 88.0 {
-            "#f59e0b"
+            "linear-gradient(90deg, #d97706, #fbbf24)"
         } else {
-            "#14f195"
+            "linear-gradient(90deg, #9945FF, #14F195)"
         };
         let badge_cls = match r.risk_flag.as_str() {
             "ILLIQUID" | "CRITICAL_UTIL" | "STALE_ORACLE" => "badge-red",
@@ -88,12 +88,12 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         };
         reserve_rows.push_str(&format!(
             "<tr>\
-             <td><strong>{}</strong></td>\
-             <td>${:.4} <span class=\"meta\">({})</span></td>\
-             <td>{}</td>\
-             <td>{}</td>\
-             <td><div class=\"util-wrap\"><div class=\"util-bar\"><div class=\"util-fill\" style=\"width:{:.1}%;background:{}\"></div></div><span>{:.1}%</span></div></td>\
-             <td>{}/{}</td>\
+             <td><span class=\"asset-sym\">{}</span></td>\
+             <td class=\"num\">${:.4} <span class=\"dim\">({})</span></td>\
+             <td class=\"num\">{}</td>\
+             <td class=\"num\">{}</td>\
+             <td><div class=\"util-wrap\"><div class=\"util-bar\"><div class=\"util-fill\" style=\"width:{:.1}%;background:{}\"></div></div><span class=\"num\">{:.1}%</span></div></td>\
+             <td class=\"num dim\">{}/{}</td>\
              <td><span class=\"badge {}\">{}</span></td>\
              </tr>\n",
             html_escape(&r.symbol),
@@ -102,7 +102,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
             fmt_usd_html(r.available_usd),
             fmt_usd_html(r.borrowed_usd),
             r.utilization_pct.clamp(0.0, 100.0),
-            bar_color,
+            bar_grad,
             r.utilization_pct,
             r.ltv_pct,
             r.liquidation_threshold_pct,
@@ -119,18 +119,26 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
             "WATCH" => "badge-purple",
             _ => "badge-green",
         };
+        let hf_cls = if p.health_factor < 1.0 {
+            "hf-red"
+        } else if p.health_factor < 1.05 {
+            "hf-amber"
+        } else {
+            "hf-norm"
+        };
         pos_rows.push_str(&format!(
             "<tr>\
-             <td><a href=\"https://solscan.io/account/{}\" target=\"_blank\" rel=\"noopener\">{}</a></td>\
-             <td><strong>{:.4}</strong></td>\
-             <td>{:.1}%</td>\
-             <td>{}</td>\
-             <td>{}</td>\
-             <td>{}</td>\
+             <td><a class=\"addr\" href=\"https://solscan.io/account/{}\" target=\"_blank\" rel=\"noopener\">{}</a></td>\
+             <td class=\"num {}\">{:.4}</td>\
+             <td class=\"num\">{:.1}%</td>\
+             <td class=\"num\">{}</td>\
+             <td class=\"num\">{}</td>\
+             <td class=\"num dim\">{}</td>\
              <td><span class=\"badge {}\">{}</span></td>\
              </tr>\n",
             html_escape(&p.pubkey),
             html_escape(&short_pubkey(&p.pubkey)),
+            hf_cls,
             p.health_factor,
             p.ltv_pct,
             fmt_usd_html(p.deposited_usd),
@@ -167,7 +175,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
     };
 
     format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -175,53 +183,268 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
 <title>Solana Lending Risk Monitor | {market_name}</title>
 <style>
   :root {{
-    --bg: #0b0e14; --card: #131823; --border: #1f2937;
-    --text: #e5e7eb; --muted: #9ca3af;
-    --purple: #9945FF; --green: #14F195; --amber: #f59e0b; --red: #ef4444;
+    --bg: #07090f;
+    --surface: rgba(16, 20, 31, 0.78);
+    --surface-solid: #10141f;
+    --surface-inset: rgba(9, 12, 20, 0.85);
+    --border: rgba(255, 255, 255, 0.075);
+    --border-hover: rgba(153, 69, 255, 0.38);
+    --text: #eef2f7;
+    --muted: #8b95a7;
+    --dim: #647084;
+    --purple: #9945FF;
+    --green: #14F195;
+    --amber: #f5b041;
+    --red: #f87171;
   }}
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }}
-  .container {{ max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }}
-  header {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 24px; }}
-  h1 {{ margin: 0; font-size: 1.65rem; background: linear-gradient(90deg, var(--purple), var(--green)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }}
-  .meta {{ color: var(--muted); font-size: 0.88rem; }}
-  .pill {{ display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: rgba(20,241,149,0.12); color: var(--green); border: 1px solid rgba(20,241,149,0.3); }}
-  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 24px; }}
-  .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }}
-  .kpi-label {{ color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }}
-  .kpi-val {{ font-size: 1.55rem; font-weight: 700; margin-top: 4px; }}
-  .kpi-sub {{ color: var(--muted); font-size: 0.82rem; margin-top: 2px; }}
-  section {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-bottom: 22px; overflow-x: auto; }}
-  h2 {{ margin: 0 0 14px; font-size: 1.05rem; color: #f3f4f6; }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 0.9rem; }}
-  th, td {{ padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }}
-  th {{ color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }}
-  a {{ color: #93c5fd; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
-  a:hover {{ text-decoration: underline; }}
-  .badge {{ display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }}
-  .badge-green {{ background: rgba(20,241,149,0.14); color: var(--green); }}
-  .badge-amber {{ background: rgba(245,158,11,0.16); color: var(--amber); }}
-  .badge-red {{ background: rgba(239,68,68,0.16); color: var(--red); }}
-  .badge-purple {{ background: rgba(153,69,255,0.18); color: #c084fc; }}
-  .util-wrap {{ display: flex; align-items: center; gap: 8px; }}
-  .util-bar {{ width: 76px; height: 7px; background: #1f2937; border-radius: 999px; overflow: hidden; }}
-  .util-fill {{ height: 100%; border-radius: 999px; }}
-  .slider-row {{ display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 16px; }}
-  input[type=range] {{ flex: 1; min-width: 220px; accent-color: var(--purple); cursor: pointer; }}
-  .shock-val {{ font-size: 1.25rem; font-weight: 700; color: var(--amber); min-width: 72px; }}
-  .stress-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }}
-  .stress-box {{ background: #0f141e; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }}
-  footer {{ text-align: center; color: var(--muted); font-size: 0.82rem; margin-top: 28px; }}
+  html {{ scroll-behavior: smooth; }}
+  body {{
+    margin: 0;
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    background-image:
+      radial-gradient(60% 42% at 12% -5%, rgba(153, 69, 255, 0.14), transparent 65%),
+      radial-gradient(50% 38% at 88% 0%, rgba(20, 241, 149, 0.08), transparent 65%);
+    background-attachment: fixed;
+    color: var(--text);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }}
+  .container {{ max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }}
+
+  @keyframes fadeUp {{
+    from {{ opacity: 0; transform: translateY(10px); }}
+    to {{ opacity: 1; transform: translateY(0); }}
+  }}
+  @keyframes pulseDot {{
+    0%, 100% {{ opacity: 1; box-shadow: 0 0 0 0 rgba(20, 241, 149, 0.55); }}
+    50% {{ opacity: 0.7; box-shadow: 0 0 0 6px rgba(20, 241, 149, 0); }}
+  }}
+
+  header {{
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+    gap: 16px; padding-bottom: 22px; margin-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+    animation: fadeUp 0.45s ease-out both;
+  }}
+  .brand {{ display: flex; align-items: center; gap: 12px; }}
+  .sol-mark {{
+    width: 34px; height: 34px; border-radius: 10px;
+    background: linear-gradient(135deg, rgba(153,69,255,0.22), rgba(20,241,149,0.18));
+    border: 1px solid rgba(255,255,255,0.12);
+    display: grid; place-items: center; flex-shrink: 0;
+  }}
+  h1 {{
+    margin: 0; font-size: 1.55rem; font-weight: 700; letter-spacing: -0.025em;
+    background: linear-gradient(95deg, #f3f4f6 15%, #c4b5fd 62%, #6ee7b7 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }}
+  .meta {{ color: var(--muted); font-size: 0.85rem; margin-top: 4px; }}
+  .meta code {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #cbd5e1; background: rgba(255,255,255,0.05);
+    padding: 1px 6px; border-radius: 5px; font-size: 0.82rem;
+  }}
+  .status-group {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+  .chip {{
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 500;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid var(--border); color: #cbd5e1;
+    backdrop-filter: blur(8px);
+  }}
+  .chip-dot {{
+    width: 7px; height: 7px; border-radius: 50%; background: var(--green);
+    animation: pulseDot 2.4s ease-in-out infinite;
+  }}
+  .chip-link {{
+    color: #cbd5e1; text-decoration: none; transition: border-color 0.2s, color 0.2s, background 0.2s;
+  }}
+  .chip-link:hover {{ border-color: var(--border-hover); color: #fff; background: rgba(153,69,255,0.12); }}
+
+  .grid {{
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 14px; margin-bottom: 22px;
+  }}
+  .card {{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px 20px;
+    backdrop-filter: blur(12px);
+    transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    animation: fadeUp 0.5s ease-out both;
+  }}
+  .card:nth-child(2) {{ animation-delay: 0.05s; }}
+  .card:nth-child(3) {{ animation-delay: 0.1s; }}
+  .card:nth-child(4) {{ animation-delay: 0.15s; }}
+  .card:hover {{
+    transform: translateY(-2px);
+    border-color: var(--border-hover);
+    box-shadow: 0 10px 30px -12px rgba(153, 69, 255, 0.22);
+  }}
+  .kpi-label {{
+    color: var(--muted); font-size: 0.74rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }}
+  .kpi-val {{
+    font-size: 1.55rem; font-weight: 700; margin-top: 6px; letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }}
+  .kpi-sub {{ color: var(--muted); font-size: 0.8rem; margin-top: 4px; }}
+
+  section {{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px; padding: 20px 22px; margin-bottom: 20px;
+    backdrop-filter: blur(12px);
+    overflow-x: auto;
+    animation: fadeUp 0.55s ease-out both;
+  }}
+  .sec-head {{
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 16px;
+  }}
+  h2 {{ margin: 0; font-size: 1.02rem; font-weight: 600; color: #f8fafc; letter-spacing: -0.01em; }}
+  .sec-sub {{ color: var(--muted); font-size: 0.8rem; }}
+
+  .presets {{ display: flex; gap: 6px; flex-wrap: wrap; }}
+  .preset-btn {{
+    background: rgba(255,255,255,0.04); color: var(--muted);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 4px 10px; font-size: 0.78rem; font-weight: 600;
+    cursor: pointer; transition: all 0.18s ease;
+    font-variant-numeric: tabular-nums;
+  }}
+  .preset-btn:hover {{ color: #fff; border-color: rgba(153,69,255,0.45); }}
+  .preset-btn.active {{
+    background: linear-gradient(135deg, rgba(153,69,255,0.28), rgba(20,241,149,0.16));
+    color: #fff; border-color: rgba(153,69,255,0.65);
+  }}
+
+  .slider-row {{
+    display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 16px;
+  }}
+  .slider-label {{ color: var(--muted); font-size: 0.86rem; font-weight: 500; }}
+  input[type=range] {{
+    -webkit-appearance: none; appearance: none; flex: 1; min-width: 220px; height: 7px;
+    border-radius: 999px; outline: none; cursor: pointer;
+    background: rgba(255,255,255,0.09);
+  }}
+  input[type=range]::-webkit-slider-thumb {{
+    -webkit-appearance: none; appearance: none;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; border: 3px solid var(--purple);
+    box-shadow: 0 0 14px rgba(153, 69, 255, 0.7);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }}
+  input[type=range]::-webkit-slider-thumb:hover {{
+    transform: scale(1.16);
+    box-shadow: 0 0 20px rgba(20, 241, 149, 0.75);
+  }}
+  input[type=range]::-moz-range-thumb {{
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; border: 3px solid var(--purple);
+    box-shadow: 0 0 14px rgba(153, 69, 255, 0.7);
+  }}
+  .shock-val {{
+    font-size: 1.3rem; font-weight: 700; min-width: 68px; text-align: right;
+    font-variant-numeric: tabular-nums;
+    background: linear-gradient(90deg, #c084fc, #fbbf24);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }}
+
+  .stress-grid {{
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px;
+  }}
+  .stress-box {{
+    background: var(--surface-inset); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 16px;
+    transition: border-color 0.2s ease;
+  }}
+  .stress-box:hover {{ border-color: rgba(255,255,255,0.14); }}
+  .risk-meter {{
+    margin-top: 14px; height: 5px; border-radius: 999px;
+    background: rgba(255,255,255,0.06); overflow: hidden;
+  }}
+  .risk-meter-fill {{
+    height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--purple), #f59e0b, var(--red));
+    transition: width 0.25s ease;
+  }}
+  .model-note {{
+    color: var(--dim); font-size: 0.79rem; margin-top: 12px; line-height: 1.45;
+  }}
+
+  table {{ width: 100%; border-collapse: collapse; font-size: 0.88rem; }}
+  th, td {{
+    padding: 10px 10px; text-align: left;
+    border-bottom: 1px solid rgba(255,255,255,0.055); white-space: nowrap;
+  }}
+  th {{
+    color: var(--dim); font-weight: 600; font-size: 0.73rem;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }}
+  tbody tr {{ transition: background 0.15s ease; }}
+  tbody tr:hover {{ background: rgba(153, 69, 255, 0.055); }}
+  tbody tr:last-child td {{ border-bottom: none; }}
+  .asset-sym {{ font-weight: 600; color: #f8fafc; }}
+  .num {{ font-variant-numeric: tabular-nums; }}
+  .dim {{ color: var(--muted); }}
+  .hf-red {{ font-weight: 700; color: var(--red); }}
+  .hf-amber {{ font-weight: 700; color: var(--amber); }}
+  .hf-norm {{ font-weight: 600; color: #e2e8f0; }}
+
+  a.addr {{
+    color: #a5b4fc; text-decoration: none;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.84rem;
+    transition: color 0.15s ease;
+  }}
+  a.addr:hover {{ color: var(--green); text-decoration: underline; }}
+
+  .badge {{
+    display: inline-block; padding: 3px 8px; border-radius: 6px;
+    font-size: 0.72rem; font-weight: 600; letter-spacing: 0.03em;
+  }}
+  .badge-green {{ background: rgba(20,241,149,0.12); color: #34d399; border: 1px solid rgba(20,241,149,0.22); }}
+  .badge-amber {{ background: rgba(245,176,65,0.12); color: #fbbf24; border: 1px solid rgba(245,176,65,0.24); }}
+  .badge-red {{ background: rgba(248,113,113,0.12); color: #f87171; border: 1px solid rgba(248,113,113,0.24); }}
+  .badge-purple {{ background: rgba(153,69,255,0.14); color: #c4b5fd; border: 1px solid rgba(153,69,255,0.28); }}
+
+  .util-wrap {{ display: flex; align-items: center; gap: 10px; }}
+  .util-bar {{
+    width: 82px; height: 6px; background: rgba(255,255,255,0.07);
+    border-radius: 999px; overflow: hidden;
+  }}
+  .util-fill {{ height: 100%; border-radius: 999px; transition: width 0.4s ease; }}
+
+  footer {{
+    text-align: center; color: var(--dim); font-size: 0.8rem; margin-top: 28px;
+  }}
+  footer a {{ color: #94a3b8; text-decoration: none; }}
+  footer a:hover {{ color: var(--green); }}
 </style>
 </head>
 <body>
 <div class="container">
   <header>
     <div>
-      <h1>Solana Lending Risk Monitor</h1>
+      <div class="brand">
+        <div class="sol-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M5 17.5L7.6 14.8H19L16.4 17.5H5Z" fill="#14F195"/>
+            <path d="M5 6.5L7.6 9.2H19L16.4 6.5H5Z" fill="#9945FF"/>
+            <path d="M19 12L16.4 9.3H5L7.6 12H19Z" fill="#7DD3FC"/>
+          </svg>
+        </div>
+        <h1>Solana Lending Risk Monitor</h1>
+      </div>
       <div class="meta">{protocol} &middot; <strong>{market_name}</strong> ({market_short}) &middot; Slot <code>{slot}</code> &middot; {timestamp}</div>
     </div>
-    <span class="pill">Live Mainnet Snapshot (Auto-Refresh in M3) &middot; MIT Public Good</span>
+    <div class="status-group">
+      <span class="chip"><span class="chip-dot"></span>Mainnet Snapshot</span>
+      <a class="chip chip-link" href="https://github.com/a37ra/solana-lending-risk" target="_blank" rel="noopener">MIT Open Source &rarr;</a>
+    </div>
   </header>
 
   <div class="grid">
@@ -248,9 +471,20 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   </div>
 
   <section>
-    <h2>Interactive Collateral Drawdown Stress-Test</h2>
+    <div class="sec-head">
+      <div>
+        <h2>Correlated Drawdown Stress-Test</h2>
+        <div class="sec-sub">Instant client-side simulation across all {active_borrowers} active borrowers</div>
+      </div>
+      <div class="presets">
+        <button class="preset-btn" data-drop="5">-5%</button>
+        <button class="preset-btn" data-drop="10">-10%</button>
+        <button class="preset-btn" data-drop="20">-20%</button>
+        <button class="preset-btn" data-drop="30">-30%</button>
+      </div>
+    </div>
     <div class="slider-row">
-      <span>Collateral Price Shock:</span>
+      <span class="slider-label">Non-Stablecoin Shock</span>
       <input id="dropSlider" type="range" min="0" max="40" step="1" value="{init_drop}" />
       <span id="dropLabel" class="shock-val">-{init_drop}%</span>
     </div>
@@ -258,13 +492,17 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
       <div class="stress-box"><div class="kpi-label">Positions at Risk (&lt;1.0 HF)</div><div id="stPos" class="kpi-val">-</div></div>
       <div class="stress-box"><div class="kpi-label">Debt Entering Liquidation</div><div id="stDebt" class="kpi-val">-</div></div>
       <div class="stress-box"><div class="kpi-label">Share of Market Debt</div><div id="stShare" class="kpi-val">-</div></div>
-      <div class="stress-box"><div class="kpi-label">Projected Bad Debt</div><div id="stBad" class="kpi-val" style="color:var(--red)">-</div></div>
+      <div class="stress-box"><div class="kpi-label">Projected Bad Debt</div><div id="stBad" class="kpi-val">-</div></div>
     </div>
-    <div class="meta" style="margin-top:10px">Model note: correlated non-stablecoin shock (volatile collateral &amp; debt scale together; stables pegged at $1.00). Since JLP contains stablecoins, a -10% JLP shock corresponds to a deeper spot drop in underlying volatile assets.</div>
+    <div class="risk-meter"><div id="riskMeterFill" class="risk-meter-fill"></div></div>
+    <div class="model-note">Correlated non-stablecoin shock: volatile collateral &amp; debt scale together while stablecoins remain pegged at $1.00. Because JLP is a basket containing ~35% stablecoins, a -10% JLP shock corresponds to a deeper spot drop in underlying volatile assets.</div>
   </section>
 
   <section>
-    <h2>Reserve Utilization &amp; Liquidity ({res_count} Reserves)</h2>
+    <div class="sec-head">
+      <h2>Reserve Utilization &amp; Liquidity</h2>
+      <span class="sec-sub">{res_count} reserves &middot; Reserve-cached oracle price &amp; age</span>
+    </div>
     <table>
       <thead><tr><th>Asset</th><th>Reserve Price (Age)</th><th>Available</th><th>Borrowed</th><th>Utilization</th><th>LTV / LT</th><th>Status</th></tr></thead>
       <tbody>{reserve_rows}</tbody>
@@ -272,7 +510,10 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   </section>
 
   <section>
-    <h2>Top-{top_count} Highest-Risk Positions (Live cToken &amp; Accrued Borrow Rate MTM)</h2>
+    <div class="sec-head">
+      <h2>Top-{top_count} Highest-Risk Positions</h2>
+      <span class="sec-sub">klend fee-adjusted cToken rate, borrow_factor &amp; eMode MTM</span>
+    </div>
     <table>
       <thead><tr><th>Obligation</th><th>Health Factor</th><th>LTV%</th><th>Collateral</th><th>Debt</th><th>Bad Debt</th><th>Status</th></tr></thead>
       <tbody>{pos_rows}</tbody>
@@ -280,18 +521,29 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   </section>
 
   <footer>
-    Generated by <a href="https://github.com/a37ra/solana-lending-risk" target="_blank" rel="noopener">solana-lending-risk</a> (MIT Open-Source Public Good for Solana DeFi Risk Transparency). Read-only mainnet telemetry.
+    Static mainnet snapshot generated by <a href="https://github.com/a37ra/solana-lending-risk" target="_blank" rel="noopener">solana-lending-risk</a> (MIT Open Source). Automated multi-protocol refresh &amp; historical charts planned for v1.0.
   </footer>
 </div>
 
 <script>
   const POSITIONS = {positions_json};
+  const slider = document.getElementById('dropSlider');
+  const presetBtns = document.querySelectorAll('.preset-btn');
+
   function fmtUsd(v) {{
     if (v >= 1e6) return '$' + (v / 1e6).toFixed(2) + 'M';
     if (v >= 1e3) return '$' + (v / 1e3).toFixed(1) + 'K';
     return '$' + v.toFixed(2);
   }}
+
+  function paintSlider(val) {{
+    const pct = (val / 40) * 100;
+    slider.style.background = `linear-gradient(90deg, #9945FF 0%, #14F195 ${{pct}}%, rgba(255,255,255,0.09) ${{pct}}%)`;
+    presetBtns.forEach(b => b.classList.toggle('active', Number(b.dataset.drop) === val));
+  }}
+
   function updateStress(dropPct) {{
+    paintSlider(dropPct);
     const factor = 1 - dropPct / 100;
     let totalDebt = 0, atRisk = 0, riskDebt = 0, badDebt = 0;
     for (let i = 0; i < POSITIONS.length; i++) {{
@@ -308,19 +560,27 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         if (stressedColl < stressedRawDebt) badDebt += (stressedRawDebt - stressedColl);
       }}
     }}
+    const sharePct = totalDebt > 0 ? (riskDebt / totalDebt) * 100 : 0;
     document.getElementById('dropLabel').textContent = '-' + dropPct + '%';
     document.getElementById('stPos').textContent = atRisk.toLocaleString();
     document.getElementById('stDebt').textContent = fmtUsd(riskDebt);
-    document.getElementById('stShare').textContent = totalDebt > 0 ? ((riskDebt / totalDebt) * 100).toFixed(1) + '%' : '0.0%';
-    document.getElementById('stBad').textContent = fmtUsd(badDebt);
+    document.getElementById('stShare').textContent = sharePct.toFixed(1) + '%';
+    const badEl = document.getElementById('stBad');
+    badEl.textContent = fmtUsd(badDebt);
+    badEl.style.color = badDebt > 0 ? 'var(--red)' : 'var(--text)';
+    document.getElementById('riskMeterFill').style.width = Math.min(100, sharePct).toFixed(1) + '%';
   }}
-  const slider = document.getElementById('dropSlider');
+
   slider.addEventListener('input', (e) => updateStress(Number(e.target.value)));
+  presetBtns.forEach(btn => btn.addEventListener('click', () => {{
+    slider.value = btn.dataset.drop;
+    updateStress(Number(btn.dataset.drop));
+  }}));
   updateStress(Number(slider.value));
 </script>
 </body>
 </html>
-"#,
+"##,
         market_name = html_escape(&report.market_name),
         protocol = html_escape(report.protocol),
         market_short = html_escape(&short_pubkey(&report.market_address)),
