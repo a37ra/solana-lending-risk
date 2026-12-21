@@ -1,0 +1,12 @@
+{
+  "slot": 484259686,
+  "obligation": "1CveXdBWy44PmcHVr2HFgSQ1MqWAbeBqtrwFdXf6r3N",
+  "owner": "H22VXeixUNYhfSqDdUgdZStPZhzeFxipfbvxSHjVviP4",
+  "jlp_reserve": "DdTmCCjv7zHRD1hJv3E8bpnSEQBzdKkzB1j9ApXX5QoP",
+  "usdc_reserve": "Ga4rZytCpq1unD4DbEJ5bkHeUz9g3oh9AAFEi6vSauXp",
+  "kamino_api_deposit_usd": 161848.6706116081,
+  "kamino_api_borrow_usd": 66719.66593848745,
+  "kamino_api_liq_limit_usd": 137571.37001986688,
+  "kamino_api_ltv_pct": 41.2234871539947,
+  "kamino_api_hf": 2.061931337406598
+}

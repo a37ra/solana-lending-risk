@@ -2,6 +2,7 @@
 **/*.rs.bk
 *.pdb
 *.json
+!tests/fixtures/*.json
 .env
 .env.*
 .DS_Store
