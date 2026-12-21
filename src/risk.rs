@@ -21,7 +21,7 @@ pub struct MarketSummary {
     pub reserve_decode_errors: usize,
     pub obligation_decode_errors: usize,
     pub unknown_reserve_refs: usize,
-    pub stale_oracle_reserves: usize,
+    pub stale_reserve_prices: usize,
 }
 
 /// Output of a collateral price drawdown stress-test scenario.
@@ -38,14 +38,15 @@ pub struct StressTestResult {
 /// Aggregate market-wide risk metrics across all evaluated positions.
 pub fn summarize_market(
     total_obligations: usize,
-    dust_borrowers: usize,
+    prefilter_dust_borrowers: usize,
     positions: &[PositionRisk],
     min_debt_usd: f64,
     reserve_decode_errors: usize,
     obligation_decode_errors: usize,
-    stale_oracle_reserves: usize,
+    stale_reserve_prices: usize,
 ) -> MarketSummary {
     let mut active_borrowers = 0usize;
+    let mut dust_borrowers = prefilter_dust_borrowers;
     let mut total_collateral_usd = 0.0;
     let mut total_borrowed_usd = 0.0;
     let mut bad_debt_count = 0usize;
@@ -60,7 +61,13 @@ pub fn summarize_market(
 
     for p in positions {
         unknown_reserve_refs += p.unknown_reserve_refs;
-        if p.debt_usd < min_debt_usd || p.unknown_reserve_refs > 0 {
+        if p.unknown_reserve_refs > 0 {
+            continue;
+        }
+        if p.debt_usd < min_debt_usd {
+            if p.debt_usd > 0.0 {
+                dust_borrowers += 1;
+            }
             continue;
         }
         active_borrowers += 1;
@@ -101,7 +108,7 @@ pub fn summarize_market(
         reserve_decode_errors,
         obligation_decode_errors,
         unknown_reserve_refs,
-        stale_oracle_reserves,
+        stale_reserve_prices,
     }
 }
 

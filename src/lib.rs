@@ -17,6 +17,7 @@ pub struct RiskReport {
     pub schema_version: &'static str,
     pub timestamp_utc: String,
     pub slot: u64,
+    pub slot_end: u64,
     pub protocol: &'static str,
     pub market_name: String,
     pub market_address: String,

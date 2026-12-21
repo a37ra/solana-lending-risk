@@ -75,6 +75,7 @@ fn read_u128_le(buf: &[u8], offset: usize) -> Result<u128> {
 #[derive(Debug, Clone, Serialize)]
 pub struct ReserveMetrics {
     pub pubkey: String,
+    pub mint: String,
     pub symbol: String,
     pub decimals: u8,
     pub oracle_price_usd: f64,
@@ -95,10 +96,30 @@ pub struct ReserveMetrics {
     pub risk_flag: String,
 }
 
-/// Threshold in seconds after which a Reserve-cached oracle price is flagged as stale.
+/// Threshold in seconds after which a Reserve-cached price is flagged as `STALE_RESERVE_PRICE`.
 pub const STALE_PRICE_THRESHOLD_SECS: u64 = 300;
 
-/// Classify whether a reserve symbol is a fiat-pegged stablecoin for correlated drawdown stress-testing.
+/// Exact Solana mainnet SPL mint whitelist for fiat-pegged stablecoins.
+pub fn is_stable_mint(mint: &str) -> bool {
+    matches!(
+        mint,
+        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" // USDC
+            | "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" // USDT
+            | "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo" // PYUSD
+            | "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH" // USDG
+            | "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB" // USD1
+            | "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA" // USDS
+            | "9zNQRsGLjNKwCUU5Gq5LR8beUCPzQMVMqKAi3SSZh54u" // FDUSD
+            | "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr" // EURC
+            | "DEkqHyPN7GMRJ5cArtQFAWefqbZb33Hyf6s5iCwjEonT" // USDe
+            | "Eh6XEPhSwoLv5wFApukmnaVSHQ6sAnoD9BmgmwQoN2sN" // sUSDe
+            | "7kbnvuGBxxj8AG9qp8Scn56muWGaRaFqxg1FsRp3PaFT" // UXD
+            | "USDH1SM1ojwWUga67PGrgFWUHibbjqMvuMaDkRJTgkX" // USDH
+            | "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH" // CASH
+    )
+}
+
+/// Secondary symbol fallback for stablecoins not yet in `is_stable_mint`.
 pub fn is_stable_symbol(sym: &str) -> bool {
     let s = sym.trim().to_ascii_uppercase();
     matches!(
@@ -115,8 +136,10 @@ pub fn is_stable_symbol(sym: &str) -> bool {
             | "USDH"
             | "DAI"
             | "EURC"
-            | "USDC 5M 3%"
-            | "USDC 15M 5%"
+            | "USDE"
+            | "SUSDE"
+            | "JUPUSD"
+            | "USDC.E"
     ) || s.starts_with("USDC ")
 }
 
@@ -161,6 +184,7 @@ pub fn decode_reserve(pubkey: &str, data: &[u8], now_unix_ts: u64) -> Result<Res
         );
     }
 
+    let mint = bs58::encode(&data[128..160]).into_string();
     let available_raw = read_u64_le(data, 224)?;
     let borrowed_sf = read_u128_le(data, 232)?;
     let price_sf = read_u128_le(data, 248)?;
@@ -171,10 +195,24 @@ pub fn decode_reserve(pubkey: &str, data: &[u8], now_unix_ts: u64) -> Result<Res
         0
     };
     let decimals_u64 = read_u64_le(data, 272)?;
-    let decimals = u8::try_from(decimals_u64).unwrap_or(6);
+    if decimals_u64 > 18 {
+        bail!(
+            "Reserve {} has invalid mint_decimals={} (>18); refusing silent fallback",
+            pubkey,
+            decimals_u64
+        );
+    }
+    let decimals = decimals_u64 as u8;
 
     let cum_borrow_rate_raw = read_u128_le(data, 296)?;
-    let cumulative_borrow_rate = sf_to_f64(cum_borrow_rate_raw).max(1.0);
+    let cumulative_borrow_rate = sf_to_f64(cum_borrow_rate_raw);
+    if cumulative_borrow_rate < 1.0 {
+        bail!(
+            "Reserve {} has invalid cumulative_borrow_rate={:.6} (<1.0); refusing silent fallback",
+            pubkey,
+            cumulative_borrow_rate
+        );
+    }
 
     // Exact klend ReserveLiquidity::total_supply() subtracts protocol & referrer fees:
     // offsets 328 (accumulated_protocol_fees_sf), 344 (accumulated_referrer_fees_sf), 360 (pending_referrer_fees_sf)
@@ -196,7 +234,14 @@ pub fn decode_reserve(pubkey: &str, data: &[u8], now_unix_ts: u64) -> Result<Res
 
     let ltv_pct = data[4872];
     let liquidation_threshold_pct = data[4873];
-    let borrow_factor_pct = read_u64_le(data, 5008)?.max(100);
+    let borrow_factor_pct = read_u64_le(data, 5008)?;
+    if borrow_factor_pct < 100 {
+        bail!(
+            "Reserve {} has invalid borrow_factor_pct={} (<100); refusing silent fallback",
+            pubkey,
+            borrow_factor_pct
+        );
+    }
 
     let name_bytes = &data[5032..5064];
     let end = name_bytes
@@ -233,7 +278,7 @@ pub fn decode_reserve(pubkey: &str, data: &[u8], now_unix_ts: u64) -> Result<Res
     let risk_flag = if borrowed_usd > 1_000.0 && available_tokens <= 0.0 {
         "ILLIQUID".to_string()
     } else if price_stale {
-        "STALE_ORACLE".to_string()
+        "STALE_RESERVE_PRICE".to_string()
     } else if utilization_pct >= 95.0 {
         "CRITICAL_UTIL".to_string()
     } else if utilization_pct >= 88.0 {
@@ -244,10 +289,11 @@ pub fn decode_reserve(pubkey: &str, data: &[u8], now_unix_ts: u64) -> Result<Res
         "OK".to_string()
     };
 
-    let is_stable = is_stable_symbol(&symbol);
+    let is_stable = is_stable_mint(&mint) || is_stable_symbol(&symbol);
 
     Ok(ReserveMetrics {
         pubkey: pubkey.to_string(),
+        mint,
         symbol,
         decimals,
         oracle_price_usd,

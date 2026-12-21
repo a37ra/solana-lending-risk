@@ -183,18 +183,22 @@ impl SolanaRpcClient {
 
     /// Stage-2 full live mark-to-market evaluation: fetches full `Obligation` accounts in chunks
     /// of 100 via `getMultipleAccounts` and recomputes exact HF, LTV, and Bad Debt.
-    /// Returns `(positions, decode_error_count)`.
+    /// Returns `(positions, decode_error_count, last_context_slot)`.
     pub fn fetch_kamino_obligations_live(
         &self,
         pubkeys: &[String],
         reserves: &HashMap<String, ReserveMetrics>,
         elevation_lt_overrides: &HashMap<u8, u8>,
-    ) -> Result<(Vec<PositionRisk>, usize)> {
+    ) -> Result<(Vec<PositionRisk>, usize, u64)> {
         let mut results = Vec::with_capacity(pubkeys.len());
         let mut decode_errors = 0usize;
+        let mut last_slot = 0u64;
         for chunk in pubkeys.chunks(100) {
             let params = json!([chunk, { "encoding": "base64" }]);
             let val = self.call("getMultipleAccounts", params)?;
+            if let Some(s) = val["context"]["slot"].as_u64() {
+                last_slot = last_slot.max(s);
+            }
             let accounts = val["value"]
                 .as_array()
                 .context("getMultipleAccounts missing value array")?;
@@ -215,6 +219,6 @@ impl SolanaRpcClient {
                 }
             }
         }
-        Ok((results, decode_errors))
+        Ok((results, decode_errors, last_slot))
     }
 }

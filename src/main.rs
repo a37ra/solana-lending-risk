@@ -61,8 +61,8 @@ fn fmt_usd(val: f64) -> String {
 fn print_report(report: &RiskReport) {
     println!("============================================================================================");
     println!(
-        "SOLANA LENDING RISK MONITOR | {} | Slot {}",
-        report.timestamp_utc, report.slot
+        "SOLANA LENDING RISK MONITOR | {} | Slot {}..{}",
+        report.timestamp_utc, report.slot, report.slot_end
     );
     println!(
         "Protocol: {} | Market: {} ({})",
@@ -133,12 +133,18 @@ fn print_report(report: &RiskReport) {
         fmt_usd(s.watch_debt_usd)
     );
     println!(
-        "  Scan diagnostics    : res_decode_err={} | obl_decode_err={} | unknown_res_refs={} | stale_oracles={}",
+        "  Scan diagnostics    : res_decode_err={} | obl_decode_err={} | unknown_res_refs={} | stale_reserve_prices={}",
         s.reserve_decode_errors,
         s.obligation_decode_errors,
         s.unknown_reserve_refs,
-        s.stale_oracle_reserves
+        s.stale_reserve_prices
     );
+    if s.stale_reserve_prices > 0 {
+        println!(
+            "  Note                : {} reserve(s) have cached prices >300s old (STALE_RESERVE_PRICE = last Reserve refresh, not oracle outage)",
+            s.stale_reserve_prices
+        );
+    }
 
     println!(
         "\n[3] TOP-{} HIGHEST-RISK POSITIONS (klend fee-adjusted cToken, borrow_factor & eMode MTM)",
@@ -168,7 +174,7 @@ fn print_report(report: &RiskReport) {
         st.collateral_drop_pct
     );
     println!(
-        "  At -{:>4.1}% shock -> {} positions at risk ({} newly underwater) | Debt at risk: {} ({:.1}% of market) | Projected bad debt: {}",
+        "  At -{:>4.1}% shock -> {} positions at risk ({} newly underwater) | Debt at risk: {} ({:.1}% of market) | Lower-bound bad debt: {}",
         st.collateral_drop_pct,
         st.positions_at_risk,
         st.newly_at_risk,
@@ -180,7 +186,7 @@ fn print_report(report: &RiskReport) {
     println!("\n  Drawdown Curve (volatile collateral & debt move together; stables pegged at $1.00):");
     println!(
         "  {:<10} {:>10} {:>12} {:>14} {:>10} {:>14}",
-        "Drop%", "At Risk", "Newly <1.0", "Debt at Risk", "% Market", "Proj BadDebt"
+        "Drop%", "At Risk", "Newly <1.0", "Debt at Risk", "% Market", "LB BadDebt"
     );
     println!("  {}", "-".repeat(76));
     for row in &report.stress_ladder {
@@ -210,7 +216,7 @@ fn main() -> Result<()> {
         .fetch_kamino_elevation_groups(market)
         .context("failed to load LendingMarket ElevationGroup (eMode) thresholds")?;
     let (reserves, reserve_decode_errors) = rpc.fetch_kamino_reserves(market, now_unix_ts)?;
-    let stale_oracle_reserves = reserves.iter().filter(|r| r.price_stale).count();
+    let stale_reserve_prices = reserves.iter().filter(|r| r.price_stale).count();
 
     let reserve_map: HashMap<String, ReserveMetrics> = reserves
         .iter()
@@ -220,11 +226,12 @@ fn main() -> Result<()> {
     let (total_obligations, active_pubkeys, dust_borrowers) =
         rpc.fetch_kamino_active_pubkeys(market, cli.min_debt)?;
 
-    let (mut live_positions, obligation_decode_errors) = if active_pubkeys.is_empty() {
-        (Vec::new(), 0)
+    let (mut live_positions, obligation_decode_errors, slot_end_raw) = if active_pubkeys.is_empty() {
+        (Vec::new(), 0, slot)
     } else {
         rpc.fetch_kamino_obligations_live(&active_pubkeys, &reserve_map, &elevation_lt_overrides)?
     };
+    let slot_end = slot_end_raw.max(slot);
 
     let summary = summarize_market(
         total_obligations,
@@ -233,7 +240,7 @@ fn main() -> Result<()> {
         cli.min_debt,
         reserve_decode_errors,
         obligation_decode_errors,
-        stale_oracle_reserves,
+        stale_reserve_prices,
     );
 
     live_positions.retain(|p| p.debt_usd >= cli.min_debt && p.unknown_reserve_refs == 0);
@@ -267,6 +274,7 @@ fn main() -> Result<()> {
         schema_version: "1.1.0",
         timestamp_utc: Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
         slot,
+        slot_end,
         protocol: "Kamino Lending v2",
         market_name: market.name().to_string(),
         market_address: market.address().to_string(),
@@ -354,10 +362,19 @@ mod tests {
         assert!((fresh.ctoken_exchange_rate - 1.20).abs() < 1e-6);
         assert_eq!(fresh.risk_flag, "HIGH_UTIL");
 
-        // Stale price (age = 600s > 300s) -> STALE_ORACLE
+        // Stale price (age = 600s > 300s) -> STALE_RESERVE_PRICE
         let stale = decode_reserve("ReserveStale", &buf, 1_700_000_600).unwrap();
         assert!(stale.price_stale);
-        assert_eq!(stale.risk_flag, "STALE_ORACLE");
+        assert_eq!(stale.risk_flag, "STALE_RESERVE_PRICE");
+
+        // Fail-fast: invalid decimals (>18) or borrow_factor (<100) must error instead of clamping
+        let mut bad_dec = buf.clone();
+        write_u64(&mut bad_dec, 272, 25);
+        assert!(decode_reserve("BadDec", &bad_dec, 1_700_000_010).is_err());
+
+        let mut bad_bf = buf.clone();
+        write_u64(&mut bad_bf, 5008, 50);
+        assert!(decode_reserve("BadBf", &bad_bf, 1_700_000_010).is_err());
     }
 
     #[test]
@@ -377,6 +394,7 @@ mod tests {
             jlp_pk.clone(),
             ReserveMetrics {
                 pubkey: jlp_pk,
+                mint: "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4".to_string(),
                 symbol: "JLP".to_string(),
                 decimals: 6,
                 oracle_price_usd: 3.0,
@@ -401,6 +419,7 @@ mod tests {
             sol_pk.clone(),
             ReserveMetrics {
                 pubkey: sol_pk,
+                mint: "So11111111111111111111111111111111111111112".to_string(),
                 symbol: "SOL".to_string(),
                 decimals: 6,
                 oracle_price_usd: 100.0,

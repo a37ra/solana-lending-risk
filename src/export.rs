@@ -76,8 +76,8 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
             "linear-gradient(90deg, #9945FF, #14F195)"
         };
         let badge_cls = match r.risk_flag.as_str() {
-            "ILLIQUID" | "CRITICAL_UTIL" | "STALE_ORACLE" => "badge-red",
-            "HIGH_UTIL" => "badge-amber",
+            "ILLIQUID" | "CRITICAL_UTIL" => "badge-red",
+            "HIGH_UTIL" | "STALE_RESERVE_PRICE" => "badge-amber",
             "COLLATERAL_ONLY" => "badge-purple",
             _ => "badge-green",
         };
@@ -431,10 +431,16 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
     <div>
       <div class="brand">
         <div class="sol-mark" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-            <path d="M5 17.5L7.6 14.8H19L16.4 17.5H5Z" fill="#14F195"/>
-            <path d="M5 6.5L7.6 9.2H19L16.4 6.5H5Z" fill="#9945FF"/>
-            <path d="M19 12L16.4 9.3H5L7.6 12H19Z" fill="#7DD3FC"/>
+          <svg width="18" height="15" viewBox="0 0 397 311" fill="none">
+            <defs>
+              <linearGradient id="solGrad" x1="360" y1="-37" x2="141" y2="383" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#00FFA3"/>
+                <stop offset="100%" stop-color="#DC1FFF"/>
+              </linearGradient>
+            </defs>
+            <path d="M64.6 237.9c2.4-2.4 5.7-3.8 9.2-3.8h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1l62.7-62.7z" fill="url(#solGrad)"/>
+            <path d="M64.6 3.8C67.1 1.4 70.4 0 73.8 0h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1L64.6 3.8z" fill="url(#solGrad)"/>
+            <path d="M333.1 120.1c-2.4-2.4-5.7-3.8-9.2-3.8H6.5c-5.8 0-8.7 7-4.6 11.1l62.7 62.7c2.4 2.4 5.7 3.8 9.2 3.8h317.4c5.8 0 8.7-7 4.6-11.1l-62.7-62.7z" fill="url(#solGrad)"/>
           </svg>
         </div>
         <h1>Solana Lending Risk Monitor</h1>
@@ -492,10 +498,10 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
       <div class="stress-box"><div class="kpi-label">Positions at Risk (&lt;1.0 HF)</div><div id="stPos" class="kpi-val">-</div></div>
       <div class="stress-box"><div class="kpi-label">Debt Entering Liquidation</div><div id="stDebt" class="kpi-val">-</div></div>
       <div class="stress-box"><div class="kpi-label">Share of Market Debt</div><div id="stShare" class="kpi-val">-</div></div>
-      <div class="stress-box"><div class="kpi-label">Projected Bad Debt</div><div id="stBad" class="kpi-val">-</div></div>
+      <div class="stress-box"><div class="kpi-label">Lower-Bound Bad Debt</div><div id="stBad" class="kpi-val">-</div></div>
     </div>
     <div class="risk-meter"><div id="riskMeterFill" class="risk-meter-fill"></div></div>
-    <div class="model-note">Correlated non-stablecoin shock: volatile collateral &amp; debt scale together while stablecoins remain pegged at $1.00. Because JLP is a basket containing ~35% stablecoins, a -10% JLP shock corresponds to a deeper spot drop in underlying volatile assets.</div>
+    <div class="model-note">Correlated non-stablecoin shock: volatile collateral &amp; debt scale together while stablecoins remain pegged at $1.00. Lower-bound bad debt is the instant gap max(0, debt - collateral) before liquidation bonus &amp; slippage. Reserve prices reflect the latest on-chain Reserve refresh (STALE_RESERVE_PRICE marks cache age &gt;300s, not an oracle outage).</div>
   </section>
 
   <section>
