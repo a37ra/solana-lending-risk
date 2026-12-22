@@ -418,6 +418,16 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Cusp (solana-lending-risk) | {market_name}</title>
+<meta name="description" content="Open-source Rust mark-to-market lending risk telemetry, stale-oracle detection, and correlated liquidation cliff monitor for Solana." />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Cusp (solana-lending-risk) | {market_name}" />
+<meta property="og:description" content="Open-source Rust mark-to-market lending risk telemetry and correlated liquidation cliff monitor for Solana." />
+<meta property="og:url" content="https://a37ra.github.io/solana-lending-risk/" />
+<meta property="og:image" content="https://a37ra.github.io/solana-lending-risk/cusp-banner.jpeg" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Cusp (solana-lending-risk) | {market_name}" />
+<meta name="twitter:description" content="Open-source Rust mark-to-market lending risk telemetry and correlated liquidation cliff monitor for Solana." />
+<meta name="twitter:image" content="https://a37ra.github.io/solana-lending-risk/cusp-banner.jpeg" />
 <style>
   :root {{
     --bg: #08090c;

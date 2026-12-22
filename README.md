@@ -1,5 +1,9 @@
 <div align="center">
 
+<a href="https://a37ra.github.io/solana-lending-risk/">
+  <img src="docs/cusp-banner.jpeg" alt="Cusp - Solana Lending Risk Telemetry" width="100%" />
+</a>
+
 # Cusp
 
 **`solana-lending-risk` - Open-source Rust library & CLI for cross-protocol Solana lending risk telemetry, stale-oracle detection, and on-chain liquidation execution forensics.**
