@@ -1,8 +1,8 @@
 <div align="center">
 
-# solana-lending-risk
+# Cusp
 
-**Open-source Rust library & CLI for cross-protocol Solana lending risk telemetry, stale-oracle detection, and on-chain liquidation execution forensics.**
+**`solana-lending-risk` - Open-source Rust library & CLI for cross-protocol Solana lending risk telemetry, stale-oracle detection, and on-chain liquidation execution forensics.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0D9468.svg?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021%20Lib%20%2B%20CLI-7C3AED.svg?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -125,44 +125,44 @@ let (reserves, _decode_errs) = rpc.fetch_kamino_reserves(KaminoMarket::Jlp, now_
 
 ## Live Mainnet Output & Kamino API Cross-Validation
 
-Captured from Solana mainnet (`https://api.mainnet-beta.solana.com`, **2026-12-21 17:00:36 UTC**, Slot `484276290..484276311`, `Kamino JLP Market`, `--top 20 --stress-drop 10` - matching the live [`docs/index.html`](https://a37ra.github.io/solana-lending-risk/) snapshot):
+Captured from Solana mainnet (`https://api.mainnet-beta.solana.com`, **2026-12-22 11:46:03 UTC**, Slot `484588190..484588207`, `Kamino JLP Market`, `--top 20 --stress-drop 10` - matching the live [`docs/index.html`](https://a37ra.github.io/solana-lending-risk/) snapshot):
 
 ```text
 [1] RESERVE UTILIZATION & LIQUIDITY (7 reserves)
 Asset           Price     Age   Available    Borrowed   Util%   LTV/LT Status
 ------------------------------------------------------------------------------------------
-USDC          $0.9998     73s      $1.49M     $13.48M   90.0%   0/0    HIGH_UTIL
-USDT          $0.9989    294s     $151.8K      $1.46M   90.6%   0/0    HIGH_UTIL
-PYUSD         $0.9997    389s      $22.1K      $1.07M   98.0%   0/0    CRITICAL_UTIL
-USDG          $1.0000  19749s      $22.5K     $354.7K   94.0%   0/0    STALE_RESERVE_PRICE
-USD1          $0.9988    641s       $0.00       $2.3K  100.0%   0/0    STALE_RESERVE_PRICE
-SOL          $57.7519    659s       $0.05       $0.00    0.0%   0/0    OK
-JLP           $3.2341    521s     $26.60M       $0.00    0.0%  84/85   STALE_RESERVE_PRICE
+USDC          $0.9998     76s      $1.51M     $13.47M   89.9%   0/0    HIGH_UTIL
+USDT          $0.9989    283s     $157.6K      $1.46M   90.2%   0/0    HIGH_UTIL
+PYUSD         $0.9997    646s      $47.0K      $1.05M   95.7%   0/0    CRITICAL_UTIL
+USDG          $1.0000  61266s      $35.6K     $354.7K   90.9%   0/0    STALE_RESERVE_PRICE
+USD1          $0.9991   2924s       $0.00       $2.3K  100.0%   0/0    STALE_RESERVE_PRICE
+SOL          $57.6682   2875s       $0.05       $0.00    0.0%   0/0    OK
+JLP           $3.2386   4140s     $26.61M       $0.00    0.0%  84/85   STALE_RESERVE_PRICE
 
 [2] MARK-TO-MARKET RISK SUMMARY (min_debt >= $100)
-  Obligations scanned : 8843 total | 1801 active borrowers | 1443 dust borrowers (<$100)
-  Active collateral   : $24.08M | Active debt: $15.75M | Top-10 borrowers: $6.47M (41.1%)
+  Obligations scanned : 8843 total | 1800 active borrowers | 1443 dust borrowers (<$100)
+  Active collateral   : $24.08M | Active debt: $15.73M | Top-10 borrowers: $6.47M (41.1%)
   Bad debt            : $0.00 (0 pos) | Liquidatable (<1.00): 0 positions | $0.00
-  Critical (1.00-1.05): 1 positions | $57.6K
-  Watch    (1.05-1.15): 891 positions | $6.07M
+  Critical (1.00-1.05): 1 positions | $51.8K
+  Watch    (1.05-1.15): 885 positions | $6.03M
   Scan diagnostics    : res_decode_err=0 | obl_decode_err=0 | unknown_res_refs=0 | stale_reserve_prices=4
 
 [3] TOP AT-RISK POSITIONS (HF < 1.15 ranked by severity & USD debt exposure)
 Obligation           HF    LTV%   Collateral         Debt    BadDebt Status
 --------------------------------------------------------------------------------------
-28VL7W..4LoE     1.0118   84.0%       $68.6K       $57.6K      $0.00 CRITICAL
-CwH2sk..EcLa     1.1277   75.4%       $1.52M       $1.14M      $0.00 WATCH
-Hv2e5k..hRM6     1.1403   74.5%       $1.52M       $1.13M      $0.00 WATCH
-HXc68b..GgKP     1.0977   77.4%      $537.5K      $416.2K      $0.00 WATCH
-6acrat..B48n     1.1169   76.1%      $250.4K      $190.6K      $0.00 WATCH
+28VL7W..4LoE     1.0291   82.6%       $62.8K       $51.8K      $0.00 CRITICAL
+CwH2sk..EcLa     1.1292   75.3%       $1.52M       $1.14M      $0.00 WATCH
+Hv2e5k..hRM6     1.1418   74.4%       $1.52M       $1.13M      $0.00 WATCH
+HXc68b..GgKP     1.0991   77.3%      $538.3K      $416.3K      $0.00 WATCH
+6acrat..B48n     1.1183   76.0%      $250.7K      $190.6K      $0.00 WATCH
 
 [4] CORRELATED DRAWDOWN STRESS TEST (non-stablecoin shock: -10.0%)
   Drop%         At Risk   Newly <1.0   Debt at Risk   % Market     LB BadDebt
   ----------------------------------------------------------------------------
-  -5.0                1            1         $57.6K       0.4%          $0.00
-  -10.0             801          801         $2.96M      18.8%          $0.00
-  -20.0            1101         1101         $8.44M      53.6%          $2.7K
-  -30.0            1411         1411        $12.41M      78.8%        $571.2K
+  -5.0                1            1         $51.8K       0.3%          $0.00
+  -10.0             799          799         $2.94M      18.7%          $0.00
+  -20.0            1095         1095         $8.39M      53.4%          $1.6K
+  -30.0            1406         1406        $12.39M      78.8%        $560.5K
 ```
 
 ### Independent Cross-Validation vs. Kamino Official `refreshedStats` API

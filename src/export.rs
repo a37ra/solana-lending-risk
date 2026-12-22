@@ -417,7 +417,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>solana-lending-risk | {market_name}</title>
+<title>Cusp (solana-lending-risk) | {market_name}</title>
 <style>
   :root {{
     --bg: #08090c;
@@ -509,10 +509,10 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   .brand {{ display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); }}
   .brand-name {{ font-weight: 700; font-size: 15px; letter-spacing: -0.02em; }}
   .brand-tag {{
-    font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.06em;
-    text-transform: uppercase; color: var(--rose-bright);
-    background: var(--rose-soft); border: 1px solid rgba(244, 63, 94, 0.28);
-    padding: 2px 6px; border-radius: 4px;
+    font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.01em;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+    padding: 2px 7px; border-radius: 5px;
   }}
   .nav-links {{ display: flex; align-items: center; gap: 22px; }}
   .nav-links a {{
@@ -927,11 +927,11 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   .foot-col a:hover {{ color: var(--text); }}
 
   .watermark {{
-    font-size: clamp(36px, 7.6vw, 102px);
-    font-weight: 800; letter-spacing: -0.045em; line-height: 0.95;
-    color: rgba(255, 255, 255, 0.032);
+    font-size: clamp(64px, 12vw, 152px);
+    font-weight: 800; letter-spacing: -0.05em; line-height: 0.92;
+    color: rgba(255, 255, 255, 0.035);
     user-select: none; text-align: center;
-    padding: 16px 0 10px; border-top: 1px solid var(--border);
+    padding: 18px 0 12px; border-top: 1px solid var(--border);
   }}
   .foot-bottom {{
     display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
@@ -966,8 +966,8 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         <path d="M64.6 3.8C67.1 1.4 70.4 0 73.8 0h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1L64.6 3.8z" fill="url(#solGrad)"/>
         <path d="M333.1 120.1c-2.4-2.4-5.7-3.8-9.2-3.8H6.5c-5.8 0-8.7 7-4.6 11.1l62.7 62.7c2.4 2.4 5.7 3.8 9.2 3.8h317.4c5.8 0 8.7-7 4.6-11.1l-62.7-62.7z" fill="url(#solGrad)"/>
       </svg>
-      <span class="brand-name">solana-lending-risk</span>
-      <span class="brand-tag">MIT PoC</span>
+      <span class="brand-name">Cusp</span>
+      <span class="brand-tag">solana-lending-risk</span>
     </a>
 
     <div class="nav-links">
@@ -1219,7 +1219,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   <footer>
     <div class="foot-grid">
       <div class="foot-col">
-        <h4>solana-lending-risk</h4>
+        <h4>Cusp <span style="color:var(--dim);font-family:var(--mono);font-weight:500;font-size:11px">solana-lending-risk</span></h4>
         <p>Open-source (MIT) public-good Rust library &amp; CLI for cross-protocol Solana lending risk telemetry, bad-debt detection, and liquidation forensics.</p>
       </div>
       <div class="foot-col">
@@ -1235,7 +1235,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         <a href="https://solscan.io/account/{market_addr}" target="_blank" rel="noopener">Market Account on Solscan</a>
       </div>
     </div>
-    <div class="watermark" aria-hidden="true">solana-lending-risk</div>
+    <div class="watermark" aria-hidden="true">cusp</div>
     <div class="foot-bottom">
       <span>Static Mainnet Snapshot &middot; Slot {slot}..{slot_end} &middot; {timestamp}</span>
       <span>Read-only Solana JSON-RPC &middot; Zero API keys required</span>
