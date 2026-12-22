@@ -4,132 +4,105 @@
   <img src="docs/cusp-banner.jpeg" alt="Cusp - Solana Lending Risk Telemetry" width="100%" />
 </a>
 
-# Cusp
+<br />
 
-**`solana-lending-risk` - Open-source Rust library & CLI for cross-protocol Solana lending risk telemetry, stale-oracle detection, and on-chain liquidation execution forensics.**
+**Know where Solana lending markets break before they do.**
+
+Open-source Rust library and CLI that recomputes lending health straight from raw on-chain accounts,
+then shows you exactly how much debt falls off the cliff at -5%, -10%, -20%, -30%.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0D9468.svg?style=flat-square)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-2021%20Lib%20%2B%20CLI-7C3AED.svg?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Solana Mainnet](https://img.shields.io/badge/Solana-Mainnet%20Read--Only-0F766E.svg?style=flat-square)](https://solana.com/)
+[![Rust](https://img.shields.io/badge/Rust-2021-7C3AED.svg?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Solana](https://img.shields.io/badge/Solana-mainnet%20read--only-0F766E.svg?style=flat-square)](https://solana.com/)
 [![Tests](https://img.shields.io/badge/cargo%20test-12%2F12%20passing-15803D.svg?style=flat-square)](#testing)
+[![No API key](https://img.shields.io/badge/API%20keys-none-f43f5e.svg?style=flat-square)](#quickstart)
 
-[Live Mainnet Snapshot](https://a37ra.github.io/solana-lending-risk/) &bull; [The Ecosystem Gap](#the-ecosystem-gap) &bull; [What Works Today vs. Roadmap](#what-works-today-vs-planned-roadmap) &bull; [Quickstart](#quickstart) &bull; [Rust Library](#rust-library-usage) &bull; [Mainnet Output](#live-mainnet-output)
+[**Live dashboard**](https://a37ra.github.io/solana-lending-risk/) &nbsp;|&nbsp;
+[Quickstart](#quickstart) &nbsp;|&nbsp;
+[Features](#features) &nbsp;|&nbsp;
+[Accuracy](#accuracy) &nbsp;|&nbsp;
+[Library](#use-it-as-a-rust-library) &nbsp;|&nbsp;
+[Roadmap](#roadmap)
+
+<br />
+
+<img src="docs/assets/terminal.svg" alt="Cusp CLI scanning Kamino JLP Market" width="100%" />
 
 </div>
 
 ---
 
-## The Ecosystem Gap
+## Why Cusp
 
-Single-protocol dashboards like [Kamino's KRAF](https://kamino.com/docs/risk/kraf-dashboard) already do an excellent job visualizing Kamino-specific asset shocks, correlation stress-tests, and hypothetical historical price replays on *current* positions.
+Lending risk on Solana is hard to see from the outside. Account layouts are packed binary (`U68F60`, elevation groups, cToken exchange rates), slots are 400 ms, and the good dashboards are tied to a single protocol UI.
 
-However, recent Solana volatility exposed **three ecosystem-wide blind spots** that single-protocol web UIs and closed institutional desks do not solve openly:
-1. **Liquidator Centralization Risk:** During a recent [**$20.4M Solana lending liquidation wave**](https://cryptoslate.com/solanas-lending-markets-relied-heavily-on-three-addresses-during-a-20-4-million-liquidation-wave/), just **three liquidator addresses** handled the vast majority of volume across lending markets - a systemic liveness bottleneck if one operator's inventory, RPC, or signer stalls during a deeper crash.
-2. **Cross-Protocol Contagion (`Kamino x Marginfi v2`):** Single-protocol UIs cannot see when the same collateral asset (or the same looped whale wallet) faces simultaneous liquidation cliffs across *both* Kamino and Marginfi competing for the exact same on-chain DEX liquidity.
-3. **Actual On-Chain Execution Forensics vs. Hypothetical Simulation:** KRAF replays historical price drops against *today's* portfolio. Developers and risk researchers lack an **open-source (MIT), scriptable Rust toolkit** to reconstruct what *actually happened in on-chain transactions* during real cascades - for instance, using the [**Dec 4, 2026 drawdown**](https://solanacompass.com/news/kamino-took-0-in-bad-debt-as-liquidators-repaid-133m-on-dec-4-allez-labs-says) (reported by Allez Labs via Solana Compass: ~$13.3M repaid across ~7,000 Kamino positions with $0 bad debt) as a clean, well-documented reference benchmark to measure liquidator HHI concentration, Jito tip auction share, atomic flash-swap vs. inventory fills, and slot latency from oracle updates to fills.
+Cusp reads accounts directly and gives you numbers you can script, diff, and put in CI:
 
-| Capability | `solana-lending-risk` (MIT) | Kamino KRAF | Enterprise SaaS (Chaos / Gauntlet) |
-| :--- | :---: | :---: | :---: |
-| **100% Open-Source Rust Crate (`lib.rs`) + CLI** | **Yes (MIT)** | No (Closed UI) | No (Paid SaaS) |
-| **Per-Asset & Correlated Price-Shock Simulation** | **Correlated live** *(per-asset M1)* | **Yes (Full Web UI)** | Yes |
-| **Zero-Key CI/CD & Raw JSON/CSV Exports** | **Yes (Live)** | Limited | Enterprise only |
-| **Cross-Protocol Contagion (Kamino + Marginfi v2)** | **Kamino live / Marginfi M1** | Kamino only | Separate contracts |
-| **Real Tx-Level Liquidation & Centralization Forensics** | **Planned (M2)** | No *(hypothetical replay)* | Closed reports |
+- **A liquidation cliff, not a single number.** Debt entering liquidation as a function of collateral drawdown, plus a Health Factor depth ladder that shows *where* the debt sits.
+- **Concentration, not just totals.** Top-10 borrower share and the shock at which those wallets first go below 1.00 HF.
+- **Honest data freshness.** Every snapshot says how old the Reserve price cache is and how far HF can drift from the live oracle.
+- **No keys, no backend.** Works against the free public RPC. Everything is a static file you can host anywhere.
+
+<div align="center">
+<img src="docs/assets/cliff.svg" alt="Animated liquidation cliff on Kamino JLP Market" width="100%" />
+</div>
 
 ---
 
-## What Works Today vs. Planned Roadmap
+## Features
 
-Scope is strictly separated between what is verified in `v0.1.0` today and what is scheduled next:
+| | |
+| :--- | :--- |
+| **klend-aligned decoding** | Raw `LendingMarket`, `Reserve` and `Obligation` accounts: `U68F60` math, fee-adjusted cToken exchange rate, accrued borrow rate, `borrow_factor_pct` outside eMode, elevation-group (eMode) thresholds. Fails fast instead of guessing. |
+| **Correlated stress test** | Volatile collateral and volatile debt move together (so `JitoSOL/SOL` stays hedged), stablecoins stay at `1.00`. Reports lower-bound bad debt. |
+| **Risk-zone ranking** | Positions with `HF < 1.15` grouped by severity tier and ordered by USD debt, so whales surface ahead of dust sitting at max LTV. |
+| **Health Factor depth** | 7-band debt distribution (`<1.00` up to `1.50+`) with share and position counts. |
+| **Scan integrity counters** | `res_decode_err`, `obl_decode_err`, `unknown_res_refs`, `stale_reserve_prices`. Partial decodes are flagged loudly, never hidden. |
+| **Reserve health flags** | `CRITICAL_UTIL` / `ILLIQUID` only fire above `50K` borrowed, so tiny dust reserves do not cry wolf. |
+| **Exports** | `--json` (schema `1.2.0`), `--csv`, and a self-contained interactive `--html` report with an SVG cliff chart. |
+| **Library first** | Everything the CLI does is exposed from `src/lib.rs`. |
 
-### Implemented Today (`v0.1.0` PoC)
-- **Reusable Rust Library (`src/lib.rs`) + Read-Only CLI (`src/main.rs`):** Runs out of the box against the free public Solana mainnet RPC with zero API keys.
-- **`klend`-Aligned Kamino Lending v2 Binary Decoders:**
-  - `LendingMarket`: decodes all 32 `ElevationGroup` (eMode) slots (fails fast on RPC failure - never silently drops eMode thresholds).
-  - `Reserve`: decodes `U68F60` (`Q68.60`) values, SPL mint addresses (mint-based stablecoin classification), Reserve-cached `market_price_last_updated_ts` + `STALE_RESERVE_PRICE` age flagging (`>300s`), fee-adjusted `cToken` exchange rates (`available + borrowed - protocol/referrer fees`), accrued `cumulative_borrow_rate`, and `borrow_factor_pct` (fail-fast validation on invalid decimals, rates, or borrow factors).
-  - `Obligation`: recomputes mark-to-market Health Factor & LTV from raw deposit/borrow slots (`borrow_factor_pct` enforced outside eMode and waived inside eMode), with explicit `ScanDiagnostics` counters (`res_decode_err`, `obl_decode_err`, `unknown_res_refs` -> `INCOMPLETE`, `stale_reserve_prices`).
-- **Independently Cross-Validated Against Kamino Official API:** Includes a self-contained real-mainnet binary golden-fixture test (`tests/golden_mainnet.rs`, run in CI) and a manual developer cross-check script (`scripts/verify_vs_kamino_api.py --stratified`). Across all 3 Kamino markets (`main`, `jlp`, `altcoin`, 89 reserves total, `res_decode_err=0`), HF matches Kamino's `refreshedStats` API within **`~0.1%` (`median <= 0.06%`)**, including stratified non-eMode positions with `borrow_factor_pct > 100` (`median dHF = 0.001%`, `median dAdjDebt = 0.001%`).
-- **Correlated Drawdown Stress-Tester (`--stress-drop`):** Scales non-stablecoin collateral and non-stablecoin debt together while holding `STABLE_MINTS` assets fixed at `$1.00` (keeping `JitoSOL/SOL` and `USDC/USDT` loops naturally hedged; stablecoin depeg scenarios are not modeled in `v0.1.0`), and reports lower-bound instant bad debt.
-- **Structured Exports:** Versioned `--json` (`schema_version 1.2.0`, incl. 7-band HF debt histogram & Top-10 borrower concentration), `--csv`, and XSS-escaped self-contained HTML risk dashboard (`--html docs/index.html`, featuring an interactive SVG liquidation cliff curve, 7-band HF debt distribution histogram, primary-collateral cache age transparency banner, and Top-10 whale shock profile).
-
-### Planned Roadmap (Not Yet Built)
-- **Milestone 1 (`v0.2.0`) - Cross-Protocol Engine & Contagion Map:** Full **Marginfi v2** binary decoder (`Bank` + `MarginfiAccount`), automatic discovery of all Kamino markets, cross-protocol wallet/collateral overlap summary, direct Pyth/Switchboard oracle staleness comparison, and automated verification script against official `klend` SDK.
-- **Milestone 2 (`v0.3.0`) - 400ms Liquidation Execution & Centralization Replay:** Transaction-level replay engine reconstructing real historical cascades (to be validated first by reproducing the **Dec 4, 2026 ~$13.3M / ~7,000-position Kamino event**): liquidator concentration (Top-3 share / HHI), Jito tip distribution, atomic vs. inventory fills, and oracle-update-to-liquidation slot latency.
-- **Milestone 3 (`v1.0.0`) - Always-On Public Observatory & Alerts:** Auto-refreshing web dashboard with historical charts + liquidator decentralization metrics, public Telegram risk-alert bot (`>95%` utilization, stale oracles, bad debt), and `crates.io` publication.
-
----
-
-## Architecture
-
-```text
-+-------------------------------------------------------------------------+
-|                 Solana Mainnet JSON-RPC (Public / Custom)               |
-+--------------------+---------------------------------+------------------+
-                     |                                 |
-                     v                                 v
-    [1] Market & Reserve Decoder          [2] 2-Stage Live MTM Scanner
-    - LendingMarket ElevationGroups       - Stage A: 64-byte dataSlice
-      (fail-fast eMode thresholds)          filters 8,800+ obligations (~2s)
-    - Reserve U68F60 prices + age         - Stage B: Batched getMultipleAccounts
-    - Fee-adjusted cToken rate              recomputes exact klend HF, LTV%,
-    - borrow_factor_pct + borrow rate       bad debt & unknown-reserve checks
-                     |                                 |
-                     +----------------+----------------+
-                                      v
-             [3] Risk, Diagnostics & Correlated Stress-Test Engine
-             - Active collateral, debt, bad debt, & integrity counters
-             - Correlated shock curve (-5% / -10% / -20% / -30%)
-                                      |
-          +---------------------------+---------------------------+
-          v                           v                           v
-   Terminal Report            JSON / CSV Export        Interactive HTML Snapshot
-   (CLI stdout)               (--json / --csv)         (--html docs/index.html)
-```
+Supported today: **Kamino Lending v2** (`main`, `jlp`, `altcoin` markets).
 
 ---
 
 ## Quickstart
 
-Requires [Rust](https://rustup.rs/) (1.75+). No `.env`, no wallet keys, no paid RPC required.
+Requires [Rust](https://rustup.rs/) 1.75+. No `.env`, no wallet, no paid RPC.
 
 ```bash
-git clone https://github.com/a37ra/solana-lending-risk.git && cd solana-lending-risk
+git clone https://github.com/a37ra/solana-lending-risk.git
+cd solana-lending-risk
 cargo run --release -- --market jlp --stress-drop 10 --html docs/index.html
 ```
 
-### CLI Options
+Open `docs/index.html` in a browser. Drag the crosshair on the chart or click a preset to move the shock.
+
+### CLI
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `--rpc-url <URL>` | `https://api.mainnet-beta.solana.com` | Read-only Solana JSON-RPC endpoint |
-| `--market <NAME>` | `jlp` | Kamino Lending market: `jlp`, `altcoin`, or `main` |
-| `--min-debt <USD>` | `100` | Minimum borrower debt in USD (filters dust) |
-| `--top <N>` | `10` | Number of highest-risk positions to display |
-| `--stress-drop <PCT>` | `10` | Correlated non-stablecoin drawdown shock in `%` |
-| `--json <PATH>` | *(none)* | Export full structured report (`schema_version 1.2.0`) as JSON |
-| `--csv <PATH>` | *(none)* | Export all evaluated positions as CSV |
-| `--html <PATH>` | *(none)* | Generate self-contained, XSS-escaped interactive HTML dashboard |
+| `--market <NAME>` | `jlp` | Kamino market: `jlp`, `altcoin`, or `main` |
+| `--min-debt <USD>` | `100` | Minimum borrower debt to count (filters dust) |
+| `--top <N>` | `10` | Positions shown in the risk zone table |
+| `--stress-drop <PCT>` | `10` | Highlighted correlated drawdown, in percent |
+| `--json <PATH>` | none | Full structured report (`schema_version 1.2.0`) |
+| `--csv <PATH>` | none | All evaluated positions |
+| `--html <PATH>` | none | Self-contained interactive HTML report |
 
----
+### Use it in CI
 
-## Rust Library Usage
-
-All core decoders and risk routines are exposed via `src/lib.rs`:
-
-```rust
-use solana_lending_risk::kamino::KaminoMarket;
-use solana_lending_risk::rpc::SolanaRpcClient;
-
-let rpc = SolanaRpcClient::new("https://api.mainnet-beta.solana.com");
-let egroups = rpc.fetch_kamino_elevation_groups(KaminoMarket::Jlp)?;
-let (reserves, _decode_errs) = rpc.fetch_kamino_reserves(KaminoMarket::Jlp, now_unix_ts)?;
+```bash
+cargo run --release -- --market main --json report.json
+jq -e '.summary.liquidatable_count == 0 and .summary.bad_debt_usd == 0' report.json
 ```
 
 ---
 
-## Live Mainnet Output & Kamino API Cross-Validation
+## Live output
 
-Captured from Solana mainnet (`https://api.mainnet-beta.solana.com`, **2026-12-22 11:46:03 UTC**, Slot `484588190..484588207`, `Kamino JLP Market`, `--top 20 --stress-drop 10` - matching the live [`docs/index.html`](https://a37ra.github.io/solana-lending-risk/) snapshot):
+Captured from Solana mainnet, **2026-12-22 11:46:03 UTC**, slot `484588190..484588207`, Kamino JLP Market, `--top 20 --stress-drop 10`. This is the same snapshot the [live dashboard](https://a37ra.github.io/solana-lending-risk/) shows.
 
 ```text
 [1] RESERVE UTILIZATION & LIQUIDITY (7 reserves)
@@ -169,31 +142,90 @@ HXc68b..GgKP     1.0991   77.3%      $538.3K      $416.3K      $0.00 WATCH
   -30.0            1406         1406        $12.39M      78.8%        $560.5K
 ```
 
-### Independent Cross-Validation vs. Kamino Official `refreshedStats` API
-Reproducible locally via `python scripts/verify_vs_kamino_api.py --report <json> --sample 15 --stratified` *(manual dev script calling Kamino's undocumented public API; CI relies solely on the self-contained golden fixture `tests/golden_mainnet.rs`)*:
+---
+
+## How it works
 
 ```text
-Kamino Main Market - stratified sample (slot 484261898..484262124):
-Includes non-eMode borrow_factor > 100% (BF=1.01x..1.09x), eMode=1, and HF ~1.00:
-Obligation     Mode        Rust HF   API HF    dHF%  dAdjD%
-------------------------------------------------------------
-FLFUNZ..tYbR   BF=1.01x     1.0058   1.0058   0.00%   0.00%
-23HUss..my9b   BF=1.09x     1.0162   1.0162   0.00%   0.02%
-FfE5Wk..veeh   eMode=1      1.0008   1.0009   0.00%   0.00%
-2oVwvV..qXAs   eMode=1      1.0019   1.0019   0.00%   0.00%
-Dx2voa..rBtZ   BF=1.00x     1.0029   1.0029   0.00%   0.00%
-------------------------------------------------------------
-Main Market (15 stratified pos): median dHF=0.001% max dHF=0.008% | median dAdjDebt=0.001%
-JLP Market  (15 live pos)      : median dHF=0.056% max dHF=0.057% | median dDebt=0.001%
+              Solana JSON-RPC (public or your own)
+                    |                      |
+                    v                      v
+     [1] Market + Reserve decoder   [2] Two-stage obligation scan
+     - ElevationGroups (fail-fast)  - Stage A: 64-byte dataSlice prefilter
+     - U68F60 prices + cache age      over ~8,800 obligations (~2s)
+     - fee-adjusted cToken rate     - Stage B: batched getMultipleAccounts,
+     - borrow_factor + borrow rate    exact klend HF / LTV / bad debt
+                    |                      |
+                    +----------+-----------+
+                               v
+          [3] Risk engine: summary, HF histogram, concentration,
+              correlated drawdown curve, scan diagnostics
+                               |
+              +----------------+----------------+
+              v                v                v
+         Terminal          JSON / CSV      Interactive HTML
 ```
 
-> **Why JLP shows a constant `~0.056%` HF offset while `dDebt = 0.001%`:**
-> Kamino's `refreshedStats` API evaluates positions using fresh live Scope/Pyth oracle prices, whereas our read-only CLI reads each `Reserve` account's on-chain cached price (`market_price_last_updated_ts`). On `JLP`, the Reserve cache was `~805s` old at scan time (`-0.06%` price drift vs. live oracle), shifting every JLP-backed obligation's HF uniformly by `~0.056%` while accrued borrow-rate math matches to `0.001%`. Direct Pyth/Switchboard oracle reading is scheduled for Milestone 1.
+---
 
-> **Modeling Notes:**
-> 1. Reserve prices are read from the latest on-chain `Reserve` refresh (`market_price_last_updated_ts`); `STALE_RESERVE_PRICE` flags Reserve cache age `>300s` (not an oracle outage, since `klend` refreshes prices inside transactions).
-> 2. Correlated stress-tests scale all non-`STABLE_MINTS` assets uniformly by `-X%` while holding `STABLE_MINTS` (including synthetic stables like `USDe`/`sUSDe`) fixed at `$1.00`; stablecoin depeg scenarios are not modeled in `v0.1.0`. Because JLP contains ~35% stablecoins, a `-10%` JLP shock implies a deeper spot drop in underlying volatile assets; `LB BadDebt` is a lower bound (`max(0, debt - collateral)`) before liquidation bonus and DEX slippage.
-> 3. All 3 supported Kamino markets (`main`, `jlp`, `altcoin` - 89 reserves total) were live-verified with `res_decode_err=0`, `obl_decode_err=0`, and `unknown_res_refs=0`.
+## Accuracy
+
+Cusp is checked against Kamino's own `refreshedStats` API on real positions, including the awkward ones: non-eMode positions with `borrow_factor_pct > 100`, eMode positions, and positions sitting near `HF 1.00`.
+
+| Suite | Sample | Median dHF | Max dHF | Median dDebt |
+| :--- | :--- | ---: | ---: | ---: |
+| Kamino Main (live API) | 15 stratified obligations | 0.001% | 0.008% | 0.001% |
+| Kamino JLP (live API) | 15 live obligations | 0.056% | 0.057% | 0.001% |
+| Golden fixture (CI) | real mainnet binary accounts, slot `484259686` | 0.062% | 0.062% | 0.000% |
+
+**Why JLP sits at a steady ~0.056%:** Kamino's API prices positions with fresh oracle values, Cusp uses the price cached in each `Reserve` account. On JLP that cache was about 13 minutes old at test time, which shifts every JLP-backed position by the same small amount while debt math stays exact (`dDebt = 0.001%`). The dashboard prints the live cache age and expected drift next to the main chart.
+
+Reproduce locally:
+
+```bash
+cargo run --release -- --market main --top 150 --json main.json
+python scripts/verify_vs_kamino_api.py --report main.json --sample 15 --stratified
+```
+
+The script calls Kamino's public HTTP API and is meant for manual checks. CI relies only on the self-contained golden fixture in `tests/golden_mainnet.rs`.
+
+All three markets (`main`, `jlp`, `altcoin`, 89 reserves) decode with `res_decode_err=0`, `obl_decode_err=0`, `unknown_res_refs=0`.
+
+---
+
+## Use it as a Rust library
+
+```rust
+use solana_lending_risk::kamino::KaminoMarket;
+use solana_lending_risk::rpc::SolanaRpcClient;
+
+let rpc = SolanaRpcClient::new("https://api.mainnet-beta.solana.com");
+let egroups = rpc.fetch_kamino_elevation_groups(KaminoMarket::Jlp)?;
+let (reserves, decode_errors) = rpc.fetch_kamino_reserves(KaminoMarket::Jlp, now_unix_ts)?;
+```
+
+Decoders, the risk engine and the exporters are all public modules (`kamino`, `risk`, `rpc`, `export`).
+
+---
+
+## Known limits
+
+- Prices come from each Reserve's cached price, not directly from Pyth or Switchboard. HF can differ from the live oracle by the amount shown in the dashboard banner.
+- Stablecoins are held at `1.00` in the shock model. Depeg scenarios are not modeled yet.
+- `LB BadDebt` is a lower bound: `max(0, debt - collateral)` before liquidation bonus and DEX slippage.
+- Kamino only for now. Marginfi v2 is next (see below).
+- The hosted dashboard is a static snapshot; automatic refresh is on the roadmap.
+
+---
+
+## Roadmap
+
+| Version | Focus | Status |
+| :--- | :--- | :--- |
+| `v0.1` | Kamino v2 decoders, correlated stress test, HF depth, JSON / CSV / HTML exports, API cross-validation | **Shipped** |
+| `v0.2` | Marginfi v2 decoder, automatic Kamino market discovery, direct Pyth / Switchboard freshness, cross-protocol wallet and collateral overlap | Next |
+| `v0.3` | Transaction-level liquidation replay: oracle-update-to-liquidation slot latency, Jito tips, liquidator concentration, reproducing the Dec 4, 2026 Kamino event (reported by Allez Labs: about `13.3M` repaid over about 7,000 positions) | Planned |
+| `v1.0` | Auto-refreshing hosted dashboard with history, Telegram risk alerts (utilization above 95%, stale oracles, bad debt), `crates.io` release | Planned |
 
 ---
 
@@ -203,10 +235,14 @@ JLP Market  (15 live pos)      : median dHF=0.056% max dHF=0.057% | median dDebt
 cargo test
 ```
 
-**12 passing tests** (`11` unit & regression tests incl. `STABLE_MINTS` 32-byte pubkey validation, HF histogram, and debt-at-risk sorting + `1` golden integration test `tests/golden_mainnet.rs` decoding real Solana mainnet binary accounts from slot `484259686` and verifying against Kamino's official `refreshedStats` API).
+12 tests: unit and regression tests (including a check that every `STABLE_MINTS` entry is a valid 32-byte pubkey, HF histogram, and debt-at-risk ordering) plus a golden integration test that decodes real mainnet binary accounts and compares them with Kamino's official API output.
 
 ---
 
+## Contributing
+
+Issues and pull requests are welcome, especially: new protocol decoders, extra stress scenarios, and real-account fixtures that Cusp gets wrong.
+
 ## License
 
-MIT License - see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
