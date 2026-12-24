@@ -14,7 +14,7 @@ then shows you exactly how much debt falls off the cliff at -5%, -10%, -20%, -30
 [![License: MIT](https://img.shields.io/badge/License-MIT-0D9468.svg?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-7C3AED.svg?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Solana](https://img.shields.io/badge/Solana-mainnet%20read--only-0F766E.svg?style=flat-square)](https://solana.com/)
-[![Tests](https://img.shields.io/badge/cargo%20test-12%2F12%20passing-15803D.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/cargo%20test-14%2F14%20passing-15803D.svg?style=flat-square)](#testing)
 [![No API key](https://img.shields.io/badge/API%20keys-none-f43f5e.svg?style=flat-square)](#quickstart)
 
 [**Live dashboard**](https://a37ra.github.io/solana-lending-risk/) &nbsp;|&nbsp;
@@ -87,59 +87,64 @@ Open `docs/index.html` in a browser. Drag the crosshair on the chart or click a 
 | `--min-debt <USD>` | `100` | Minimum borrower debt to count (filters dust) |
 | `--top <N>` | `10` | Positions shown in the risk zone table |
 | `--stress-drop <PCT>` | `10` | Highlighted correlated drawdown, in percent |
+| `--depeg-pct <PCT>` | `0` | Optional stablecoin collateral depeg shock, in percent |
 | `--json <PATH>` | none | Full structured report (`schema_version 1.2.0`) |
 | `--csv <PATH>` | none | All evaluated positions |
 | `--html <PATH>` | none | Self-contained interactive HTML report |
+| `--fail-on-bad-debt` | `false` | Exit with code `2` if active bad debt `> $0` |
+| `--fail-on-liquidatable` | `false` | Exit with code `2` if any position has `HF < 1.00` |
+| `--fail-on-util <PCT>` | none | Exit with code `2` if any reserve (`>= $50K` borrowed) hits `util >= PCT%` |
 
 ### Use it in CI
 
 ```bash
-cargo run --release -- --market main --json report.json
-jq -e '.summary.liquidatable_count == 0 and .summary.bad_debt_usd == 0' report.json
+cargo run --release -- --market main --fail-on-bad-debt --fail-on-liquidatable --fail-on-util 95
 ```
+
+Exits `0` when all gates pass, or `2` with a clear breach summary on `stderr`. You can also export `--json report.json` alongside the exit gates for downstream dashboards.
 
 ---
 
 ## Live output
 
-Captured from Solana mainnet, **2026-12-22 11:46:03 UTC**, slot `484588190..484588207`, Kamino JLP Market, `--top 20 --stress-drop 10`. This is the same snapshot the [live dashboard](https://a37ra.github.io/solana-lending-risk/) shows.
+Captured from Solana mainnet, **2026-12-24 10:05:21 UTC**, slot `485358630..485358647`, Kamino JLP Market, `--top 20 --stress-drop 10`. This is the same snapshot the [live dashboard](https://a37ra.github.io/solana-lending-risk/) shows.
 
 ```text
 [1] RESERVE UTILIZATION & LIQUIDITY (7 reserves)
 Asset           Price     Age   Available    Borrowed   Util%   LTV/LT Status
 ------------------------------------------------------------------------------------------
-USDC          $0.9998     76s      $1.51M     $13.47M   89.9%   0/0    HIGH_UTIL
-USDT          $0.9989    283s     $157.6K      $1.46M   90.2%   0/0    HIGH_UTIL
-PYUSD         $0.9997    646s      $47.0K      $1.05M   95.7%   0/0    CRITICAL_UTIL
-USDG          $1.0000  61266s      $35.6K     $354.7K   90.9%   0/0    STALE_RESERVE_PRICE
-USD1          $0.9991   2924s       $0.00       $2.3K  100.0%   0/0    STALE_RESERVE_PRICE
-SOL          $57.6682   2875s       $0.05       $0.00    0.0%   0/0    OK
-JLP           $3.2386   4140s     $26.61M       $0.00    0.0%  84/85   STALE_RESERVE_PRICE
+USDC          $0.9998     36s      $1.47M     $13.52M   90.2%   0/0    HIGH_UTIL
+USDT          $0.9990    116s     $150.0K      $1.45M   90.7%   0/0    HIGH_UTIL
+PYUSD         $0.9998     99s      $22.5K      $1.05M   97.9%   0/0    CRITICAL_UTIL
+USDG          $1.0000  62757s      $47.0K     $352.3K   88.2%   0/0    STALE_RESERVE_PRICE
+USD1          $0.9987   2639s       $0.00       $2.3K  100.0%   0/0    STALE_RESERVE_PRICE
+SOL          $60.2768   2641s       $0.05       $0.00    0.0%   0/0    OK
+JLP           $3.3352   5148s     $27.47M       $0.00    0.0%  84/85   STALE_RESERVE_PRICE
 
 [2] MARK-TO-MARKET RISK SUMMARY (min_debt >= $100)
-  Obligations scanned : 8843 total | 1800 active borrowers | 1443 dust borrowers (<$100)
-  Active collateral   : $24.08M | Active debt: $15.73M | Top-10 borrowers: $6.47M (41.1%)
+  Obligations scanned : 8833 total | 1794 active borrowers | 1441 dust borrowers (<$100)
+  Active collateral   : $24.78M | Active debt: $15.72M | Top-10 borrowers: $6.47M (41.2%)
   Bad debt            : $0.00 (0 pos) | Liquidatable (<1.00): 0 positions | $0.00
-  Critical (1.00-1.05): 1 positions | $51.8K
-  Watch    (1.05-1.15): 885 positions | $6.03M
-  Scan diagnostics    : res_decode_err=0 | obl_decode_err=0 | unknown_res_refs=0 | stale_reserve_prices=4
+  Critical (1.00-1.05): 1 positions | $58.1K
+  Watch    (1.05-1.15): 806 positions | $3.06M
+  Scan diagnostics    : res_decode_err=0 | obl_decode_err=0 | unknown_res_refs=0 | stale_reserve_prices=3
 
 [3] TOP AT-RISK POSITIONS (HF < 1.15 ranked by severity & USD debt exposure)
 Obligation           HF    LTV%   Collateral         Debt    BadDebt Status
 --------------------------------------------------------------------------------------
-28VL7W..4LoE     1.0291   82.6%       $62.8K       $51.8K      $0.00 CRITICAL
-CwH2sk..EcLa     1.1292   75.3%       $1.52M       $1.14M      $0.00 WATCH
-Hv2e5k..hRM6     1.1418   74.4%       $1.52M       $1.13M      $0.00 WATCH
-HXc68b..GgKP     1.0991   77.3%      $538.3K      $416.3K      $0.00 WATCH
-6acrat..B48n     1.1183   76.0%      $250.7K      $190.6K      $0.00 WATCH
+28VL7W..4LoE     1.0356   82.1%       $70.7K       $58.1K      $0.00 CRITICAL
+HXc68b..GgKP     1.1316   75.1%      $554.3K      $416.4K      $0.00 WATCH
+GS8mFy..vH6h     1.1171   76.1%      $188.5K      $143.4K      $0.00 WATCH
+AKbU9o..iRxk     1.1155   76.2%      $157.7K      $120.2K      $0.00 WATCH
+29VrG5..H8G2     1.1089   76.6%      $113.8K       $87.3K      $0.00 WATCH
 
 [4] CORRELATED DRAWDOWN STRESS TEST (non-stablecoin shock: -10.0%)
   Drop%         At Risk   Newly <1.0   Debt at Risk   % Market     LB BadDebt
   ----------------------------------------------------------------------------
-  -5.0                1            1         $51.8K       0.3%          $0.00
-  -10.0             799          799         $2.94M      18.7%          $0.00
-  -20.0            1095         1095         $8.39M      53.4%          $1.6K
-  -30.0            1406         1406        $12.39M      78.8%        $560.5K
+  -5.0                1            1         $58.1K       0.4%          $0.00
+  -10.0             392          392        $930.2K       5.9%          $0.00
+  -20.0            1018         1018         $7.28M      46.3%          $1.5K
+  -30.0            1342         1342        $12.13M      77.1%        $370.7K
 ```
 
 ---
@@ -211,10 +216,10 @@ Decoders, the risk engine and the exporters are all public modules (`kamino`, `r
 ## Known limits
 
 - Prices come from each Reserve's cached price, not directly from Pyth or Switchboard. HF can differ from the live oracle by the amount shown in the dashboard banner.
-- Stablecoins are held at `1.00` in the shock model. Depeg scenarios are not modeled yet.
+- By default stablecoins are held at `1.00` in the shock model; pass `--depeg-pct <PCT>` to stress stablecoin collateral depegs explicitly.
 - `LB BadDebt` is a lower bound: `max(0, debt - collateral)` before liquidation bonus and DEX slippage.
 - Kamino only for now. Marginfi v2 is next (see below).
-- The hosted dashboard is a static snapshot; automatic refresh is on the roadmap.
+- The hosted dashboard refreshes daily via GitHub Actions (`.github/workflows/update-dashboard.yml`); sub-hour streaming history is on the `v1.0` roadmap.
 
 ---
 
@@ -235,7 +240,7 @@ Decoders, the risk engine and the exporters are all public modules (`kamino`, `r
 cargo test
 ```
 
-12 tests: unit and regression tests (including a check that every `STABLE_MINTS` entry is a valid 32-byte pubkey, HF histogram, and debt-at-risk ordering) plus a golden integration test that decodes real mainnet binary accounts and compares them with Kamino's official API output.
+14 tests: unit and regression tests (including a check that every `STABLE_MINTS` entry is a valid 32-byte pubkey, HF histogram, debt-at-risk ordering, stablecoin depeg stress-testing, and CI exit gates) plus a golden integration test that decodes real mainnet binary accounts and compares them with Kamino's official API output.
 
 ---
 
