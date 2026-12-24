@@ -55,6 +55,55 @@ struct Cli {
     /// Optional file path to generate an interactive dark-mode HTML risk dashboard.
     #[arg(long)]
     html: Option<PathBuf>,
+
+    /// Exit with code 2 if any active bad debt (> $0) is detected (for CI / cron alerts).
+    #[arg(long, default_value_t = false)]
+    fail_on_bad_debt: bool,
+
+    /// Exit with code 2 if any active position is liquidatable (HF < 1.00).
+    #[arg(long, default_value_t = false)]
+    fail_on_liquidatable: bool,
+
+    /// Exit with code 2 if any reserve with >= $50K borrowed reaches utilization >= PCT%.
+    #[arg(long)]
+    fail_on_util: Option<f64>,
+}
+
+fn evaluate_ci_gates(
+    report: &RiskReport,
+    fail_on_bad_debt: bool,
+    fail_on_liquidatable: bool,
+    fail_on_util: Option<f64>,
+) -> Vec<String> {
+    let mut breaches = Vec::new();
+    if fail_on_bad_debt && report.summary.bad_debt_usd > 0.0 {
+        breaches.push(format!(
+            "bad debt detected: {} across {} position(s)",
+            fmt_usd(report.summary.bad_debt_usd),
+            report.summary.bad_debt_count
+        ));
+    }
+    if fail_on_liquidatable && report.summary.liquidatable_count > 0 {
+        breaches.push(format!(
+            "liquidatable positions detected: {} position(s) ({})",
+            report.summary.liquidatable_count,
+            fmt_usd(report.summary.liquidatable_debt_usd)
+        ));
+    }
+    if let Some(max_util) = fail_on_util {
+        for r in &report.reserves {
+            if r.borrowed_usd >= 50_000.0 && r.utilization_pct >= max_util {
+                breaches.push(format!(
+                    "reserve {} utilization {:.1}% >= {:.1}% (borrowed {})",
+                    r.symbol,
+                    r.utilization_pct,
+                    max_util,
+                    fmt_usd(r.borrowed_usd)
+                ));
+            }
+        }
+    }
+    breaches
 }
 
 fn fmt_usd(val: f64) -> String {
@@ -324,6 +373,20 @@ fn main() -> Result<()> {
         println!("Generated interactive HTML dashboard at {}", path.display());
     }
 
+    let breaches = evaluate_ci_gates(
+        &report,
+        cli.fail_on_bad_debt,
+        cli.fail_on_liquidatable,
+        cli.fail_on_util,
+    );
+    if !breaches.is_empty() {
+        eprintln!("CI RISK GATE BREACHED:");
+        for b in &breaches {
+            eprintln!("  - {}", b);
+        }
+        std::process::exit(2);
+    }
+
     Ok(())
 }
 
@@ -397,7 +460,7 @@ mod tests {
 
     #[test]
     fn test_decode_reserve_rejects_short_buffer() {
-        assert!(decode_reserve("TestPubkey", &vec![0u8; 100], 1_700_000_000).is_err());
+        assert!(decode_reserve("TestPubkey", &[0u8; 100], 1_700_000_000).is_err());
     }
 
     #[test]
@@ -696,7 +759,7 @@ mod tests {
         };
 
         // Volatile-only -30% shock does NOT liquidate a pure stablecoin-backed position
-        let no_depeg = run_stress_test_with_depeg(&[pos.clone()], 100.0, 30.0, 0.0);
+        let no_depeg = run_stress_test_with_depeg(std::slice::from_ref(&pos), 100.0, 30.0, 0.0);
         assert_eq!(no_depeg.positions_at_risk, 0);
 
         // A 5% stablecoin collateral depeg drops unhealthy borrow limit to $91.2K (< $94K debt)
@@ -705,5 +768,87 @@ mod tests {
         assert_eq!(with_depeg.newly_at_risk, 1);
         assert!((with_depeg.debt_at_risk_usd - 94_000.0).abs() < 1e-6);
         assert!((with_depeg.projected_bad_debt_usd - 0.0).abs() < 1e-6); // $95K coll > $94K debt
+    }
+
+    #[test]
+    fn test_ci_risk_gates_trigger_on_breach() {
+        let mut report = RiskReport {
+            schema_version: "1.2.0",
+            timestamp_utc: "2026-12-24 00:00:00 UTC".to_string(),
+            timestamp_unix: 1_798_070_400,
+            slot: 1,
+            slot_end: 2,
+            protocol: "Kamino Lending v2",
+            market_name: "JLP Market".to_string(),
+            market_address: "DxXdAyU3kCjnyggvHmY5nAwg5cRbbmdyX3npfDMjjMek".to_string(),
+            min_debt_usd: 100.0,
+            reserves: vec![
+                ReserveMetrics {
+                    pubkey: "TinyDustRes".to_string(),
+                    mint: "MintDust".to_string(),
+                    symbol: "USD1".to_string(),
+                    oracle_price_usd: 1.0,
+                    price_last_updated_ts: 1_798_070_400,
+                    price_age_secs: 0,
+                    price_stale: false,
+                    available_tokens: 0.0,
+                    borrowed_tokens: 2_300.0,
+                    available_usd: 0.0,
+                    borrowed_usd: 2_300.0, // Below $50K materiality floor -> should NOT trigger util gate
+                    utilization_pct: 100.0,
+                    ctoken_exchange_rate: 1.0,
+                    cumulative_borrow_rate: 1.0,
+                    decimals: 6,
+                    ltv_pct: 0,
+                    liquidation_threshold_pct: 0,
+                    borrow_factor_pct: 100,
+                    is_stable: true,
+                    risk_flag: "OK".to_string(),
+                },
+                ReserveMetrics {
+                    pubkey: "LargeRes".to_string(),
+                    mint: "MintLarge".to_string(),
+                    symbol: "PYUSD".to_string(),
+                    oracle_price_usd: 1.0,
+                    price_last_updated_ts: 1_798_070_400,
+                    price_age_secs: 0,
+                    price_stale: false,
+                    available_tokens: 20_000.0,
+                    borrowed_tokens: 1_050_000.0,
+                    available_usd: 20_000.0,
+                    borrowed_usd: 1_050_000.0,
+                    utilization_pct: 98.1,
+                    ctoken_exchange_rate: 1.0,
+                    cumulative_borrow_rate: 1.0,
+                    decimals: 6,
+                    ltv_pct: 0,
+                    liquidation_threshold_pct: 0,
+                    borrow_factor_pct: 100,
+                    is_stable: true,
+                    risk_flag: "CRITICAL_UTIL".to_string(),
+                },
+            ],
+            summary: summarize_market(1, 0, &[], 100.0, 0, 0, 0),
+            hf_histogram: vec![],
+            top_risky_positions: vec![],
+            stress_test: run_stress_test(&[], 100.0, 10.0),
+            stress_ladder: vec![],
+        };
+
+        // Clean summary + util threshold 99% -> 0 breaches (tiny $2.3K dust reserve ignored)
+        assert!(evaluate_ci_gates(&report, true, true, Some(99.0)).is_empty());
+
+        // Util threshold 95% -> triggers only for PYUSD ($1.05M borrowed)
+        let util_breaches = evaluate_ci_gates(&report, true, true, Some(95.0));
+        assert_eq!(util_breaches.len(), 1);
+        assert!(util_breaches[0].contains("PYUSD"));
+
+        // Bad debt & liquidatable triggers
+        report.summary.bad_debt_usd = 12_500.0;
+        report.summary.bad_debt_count = 1;
+        report.summary.liquidatable_count = 2;
+        report.summary.liquidatable_debt_usd = 85_000.0;
+        let all_breaches = evaluate_ci_gates(&report, true, true, Some(95.0));
+        assert_eq!(all_breaches.len(), 3);
     }
 }
