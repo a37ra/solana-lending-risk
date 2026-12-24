@@ -8,9 +8,11 @@ use std::path::PathBuf;
 use solana_lending_risk::export;
 use solana_lending_risk::kamino::{short_pubkey, KaminoMarket, PositionRisk, ReserveMetrics};
 use solana_lending_risk::risk::{
-    build_hf_histogram, run_stress_test, sort_positions_by_debt_at_risk, summarize_market,
-    StressTestResult,
+    build_hf_histogram, run_stress_test_with_depeg, sort_positions_by_debt_at_risk,
+    summarize_market, StressTestResult,
 };
+#[cfg(test)]
+use solana_lending_risk::risk::run_stress_test;
 use solana_lending_risk::rpc::SolanaRpcClient;
 use solana_lending_risk::RiskReport;
 
@@ -37,6 +39,10 @@ struct Cli {
     /// Simulate a correlated non-stablecoin drawdown of X% (e.g. --stress-drop 10).
     #[arg(long, default_value_t = 10.0)]
     stress_drop: f64,
+
+    /// Optional stablecoin collateral depeg shock in percent (e.g. --depeg-pct 5).
+    #[arg(long, default_value_t = 0.0)]
+    depeg_pct: f64,
 
     /// Optional file path to export the full structured risk report as JSON.
     #[arg(long)]
@@ -264,7 +270,8 @@ fn main() -> Result<()> {
         .cloned()
         .collect();
 
-    let stress_test = run_stress_test(&live_positions, cli.min_debt, cli.stress_drop);
+    let stress_test =
+        run_stress_test_with_depeg(&live_positions, cli.min_debt, cli.stress_drop, cli.depeg_pct);
     let mut ladder_drops = vec![5.0, 10.0, 20.0, 30.0];
     if !ladder_drops
         .iter()
@@ -275,7 +282,7 @@ fn main() -> Result<()> {
     }
     let stress_ladder: Vec<StressTestResult> = ladder_drops
         .into_iter()
-        .map(|d| run_stress_test(&live_positions, cli.min_debt, d))
+        .map(|d| run_stress_test_with_depeg(&live_positions, cli.min_debt, d, cli.depeg_pct))
         .collect();
 
     let now_dt = Utc::now();
@@ -661,5 +668,42 @@ mod tests {
 
         let summary = summarize_market(3, 0, &list, 100.0, 0, 0, 0);
         assert!((summary.top10_debt_share_pct - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_stablecoin_depeg_stress_scenario() {
+        let pos = PositionRisk {
+            pubkey: "StableLoop111".to_string(),
+            owner: "Owner111".to_string(),
+            elevation_group: 1,
+            deposited_usd: 100_000.0,
+            debt_usd: 94_000.0,
+            adj_debt_usd: 94_000.0,
+            unhealthy_borrow_usd: 96_000.0, // LT = 96%, HF = 1.0213
+            volatile_collateral_usd: 0.0,
+            stable_collateral_usd: 100_000.0,
+            volatile_unhealthy_usd: 0.0,
+            stable_unhealthy_usd: 96_000.0,
+            volatile_debt_usd: 0.0,
+            stable_debt_usd: 94_000.0,
+            volatile_adj_debt_usd: 0.0,
+            stable_adj_debt_usd: 94_000.0,
+            health_factor: 96_000.0 / 94_000.0,
+            ltv_pct: 94.0,
+            bad_debt_usd: 0.0,
+            unknown_reserve_refs: 0,
+            status: "CRITICAL".to_string(),
+        };
+
+        // Volatile-only -30% shock does NOT liquidate a pure stablecoin-backed position
+        let no_depeg = run_stress_test_with_depeg(&[pos.clone()], 100.0, 30.0, 0.0);
+        assert_eq!(no_depeg.positions_at_risk, 0);
+
+        // A 5% stablecoin collateral depeg drops unhealthy borrow limit to $91.2K (< $94K debt)
+        let with_depeg = run_stress_test_with_depeg(&[pos], 100.0, 0.0, 5.0);
+        assert_eq!(with_depeg.positions_at_risk, 1);
+        assert_eq!(with_depeg.newly_at_risk, 1);
+        assert!((with_depeg.debt_at_risk_usd - 94_000.0).abs() < 1e-6);
+        assert!((with_depeg.projected_bad_debt_usd - 0.0).abs() < 1e-6); // $95K coll > $94K debt
     }
 }

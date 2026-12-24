@@ -220,14 +220,29 @@ pub fn sort_positions_by_debt_at_risk(positions: &mut [PositionRisk]) {
     });
 }
 
-/// Simulate a correlated non-stablecoin market drawdown of `drop_pct` (0..99) across all positions.
+/// Simulate a correlated non-stablecoin market drawdown of `drop_pct` (0..99) across all positions,
+/// keeping stablecoins pegged at $1.00.
 pub fn run_stress_test(
     positions: &[PositionRisk],
     min_debt_usd: f64,
     drop_pct: f64,
 ) -> StressTestResult {
+    run_stress_test_with_depeg(positions, min_debt_usd, drop_pct, 0.0)
+}
+
+/// Simulate a correlated non-stablecoin drawdown (`drop_pct`, 0..99) combined with an optional
+/// stablecoin collateral depeg (`depeg_pct`, 0..99) where stablecoin collateral loses `depeg_pct`%
+/// relative to par while debt obligations remain owed at par.
+pub fn run_stress_test_with_depeg(
+    positions: &[PositionRisk],
+    min_debt_usd: f64,
+    drop_pct: f64,
+    depeg_pct: f64,
+) -> StressTestResult {
     let clamped_drop = drop_pct.clamp(0.0, 99.0);
+    let clamped_depeg = depeg_pct.clamp(0.0, 99.0);
     let factor = 1.0 - (clamped_drop / 100.0);
+    let stable_coll_factor = 1.0 - (clamped_depeg / 100.0);
 
     let mut total_active_debt = 0.0;
     let mut positions_at_risk = 0usize;
@@ -241,7 +256,8 @@ pub fn run_stress_test(
         }
         total_active_debt += p.debt_usd;
 
-        let stressed_unh = p.stable_unhealthy_usd + p.volatile_unhealthy_usd * factor;
+        let stressed_unh =
+            p.stable_unhealthy_usd * stable_coll_factor + p.volatile_unhealthy_usd * factor;
         let stressed_adj_debt = p.stable_adj_debt_usd + p.volatile_adj_debt_usd * factor;
         let stressed_hf = if stressed_adj_debt > 0.0 {
             stressed_unh / stressed_adj_debt
@@ -255,7 +271,8 @@ pub fn run_stress_test(
                 newly_at_risk += 1;
             }
             let stressed_raw_debt = p.stable_debt_usd + p.volatile_debt_usd * factor;
-            let stressed_coll = p.stable_collateral_usd + p.volatile_collateral_usd * factor;
+            let stressed_coll =
+                p.stable_collateral_usd * stable_coll_factor + p.volatile_collateral_usd * factor;
             debt_at_risk_usd += stressed_raw_debt;
 
             if stressed_coll < stressed_raw_debt {
