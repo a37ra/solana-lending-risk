@@ -349,11 +349,19 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         let (fill_cls, lbl_cls) = match b.tone {
             "danger" => (
                 "ob-fill ob-danger",
-                if b.debt_usd > 0.0 { "ob-band crit-txt" } else { "ob-band dim" },
+                if b.debt_usd > 0.0 {
+                    "ob-band crit-txt"
+                } else {
+                    "ob-band dim"
+                },
             ),
             "warn" => (
                 "ob-fill ob-warn",
-                if b.debt_usd > 0.0 { "ob-band warn-txt" } else { "ob-band dim" },
+                if b.debt_usd > 0.0 {
+                    "ob-band warn-txt"
+                } else {
+                    "ob-band dim"
+                },
             ),
             _ => ("ob-fill ob-neutral", "ob-band"),
         };

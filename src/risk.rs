@@ -230,6 +230,25 @@ pub fn run_stress_test(
     run_stress_test_with_depeg(positions, min_debt_usd, drop_pct, 0.0)
 }
 
+pub fn exclude_emode_positions(
+    positions: &mut Vec<PositionRisk>,
+    min_debt_usd: f64,
+    exclude_emode: bool,
+) -> usize {
+    if !exclude_emode {
+        return 0;
+    }
+
+    let excluded = positions
+        .iter()
+        .filter(|p| {
+            p.elevation_group > 0 && p.unknown_reserve_refs == 0 && p.debt_usd >= min_debt_usd
+        })
+        .count();
+    positions.retain(|p| p.elevation_group == 0 || p.unknown_reserve_refs > 0);
+    excluded
+}
+
 /// Simulate a correlated non-stablecoin drawdown (`drop_pct`, 0..99) combined with an optional
 /// stablecoin collateral depeg (`depeg_pct`, 0..99) where stablecoin collateral loses `depeg_pct`%
 /// relative to par while debt obligations remain owed at par.

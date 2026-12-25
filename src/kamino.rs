@@ -324,7 +324,10 @@ pub fn decode_reserve(pubkey: &str, data: &[u8], now_unix_ts: u64) -> Result<Res
 /// solely to identify non-empty borrower accounts before full live mark-to-market evaluation.
 pub fn decode_slice_cached_debt_usd(slice: &[u8]) -> Result<f64> {
     if slice.len() < 32 {
-        bail!("Obligation slice too short: {} bytes (need >= 32)", slice.len());
+        bail!(
+            "Obligation slice too short: {} bytes (need >= 32)",
+            slice.len()
+        );
     }
     Ok(sf_to_f64(read_u128_le(slice, 0)?).max(sf_to_f64(read_u128_le(slice, 16)?)))
 }

@@ -82,9 +82,12 @@ impl SolanaRpcClient {
     pub fn fetch_kamino_elevation_groups(&self, market: KaminoMarket) -> Result<HashMap<u8, u8>> {
         let params = json!([market.address(), { "encoding": "base64" }]);
         let val = self.call("getAccountInfo", params)?;
-        let b64 = val["value"]["data"][0]
-            .as_str()
-            .with_context(|| format!("LendingMarket account {} not found on RPC", market.address()))?;
+        let b64 = val["value"]["data"][0].as_str().with_context(|| {
+            format!(
+                "LendingMarket account {} not found on RPC",
+                market.address()
+            )
+        })?;
         let bytes = decode_base64_account(b64)?;
         decode_lending_market_elevation_groups(&bytes)
     }

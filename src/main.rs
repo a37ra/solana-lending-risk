@@ -7,12 +7,12 @@ use std::path::PathBuf;
 
 use solana_lending_risk::export;
 use solana_lending_risk::kamino::{short_pubkey, KaminoMarket, PositionRisk, ReserveMetrics};
-use solana_lending_risk::risk::{
-    build_hf_histogram, run_stress_test_with_depeg, sort_positions_by_debt_at_risk,
-    summarize_market, StressTestResult,
-};
 #[cfg(test)]
 use solana_lending_risk::risk::run_stress_test;
+use solana_lending_risk::risk::{
+    build_hf_histogram, exclude_emode_positions, run_stress_test_with_depeg,
+    sort_positions_by_debt_at_risk, summarize_market, StressTestResult,
+};
 use solana_lending_risk::rpc::SolanaRpcClient;
 use solana_lending_risk::RiskReport;
 
@@ -63,6 +63,10 @@ struct Cli {
     /// Exit with code 2 if any active position is liquidatable (HF < 1.00).
     #[arg(long, default_value_t = false)]
     fail_on_liquidatable: bool,
+
+    /// Excludes all e-mode positions.
+    #[arg(long, default_value_t = false)]
+    exclude_emode: bool,
 
     /// Exit with code 2 if any reserve with >= $50K borrowed reaches utilization >= PCT%.
     #[arg(long)]
@@ -211,6 +215,12 @@ fn print_report(report: &RiskReport) {
             s.stale_reserve_prices
         );
     }
+    if report.exclude_emode {
+        println!(
+            "  Filter              : --exclude-emode active (excluded {} active eMode position(s))",
+            report.excluded_emode_positions
+        );
+    }
 
     println!(
         "\n[3] TOP-{} AT-RISK POSITIONS (HF < 1.15 ranked by severity & USD debt exposure)",
@@ -249,7 +259,9 @@ fn print_report(report: &RiskReport) {
         fmt_usd(st.projected_bad_debt_usd)
     );
 
-    println!("\n  Drawdown Curve (volatile collateral & debt move together; stables pegged at $1.00):");
+    println!(
+        "\n  Drawdown Curve (volatile collateral & debt move together; stables pegged at $1.00):"
+    );
     println!(
         "  {:<10} {:>10} {:>12} {:>14} {:>10} {:>14}",
         "Drop%", "At Risk", "Newly <1.0", "Debt at Risk", "% Market", "LB BadDebt"
@@ -292,12 +304,16 @@ fn main() -> Result<()> {
     let (total_obligations, active_pubkeys, dust_borrowers) =
         rpc.fetch_kamino_active_pubkeys(market, cli.min_debt)?;
 
-    let (mut live_positions, obligation_decode_errors, slot_end_raw) = if active_pubkeys.is_empty() {
+    let (mut live_positions, obligation_decode_errors, slot_end_raw) = if active_pubkeys.is_empty()
+    {
         (Vec::new(), 0, slot)
     } else {
         rpc.fetch_kamino_obligations_live(&active_pubkeys, &reserve_map, &elevation_lt_overrides)?
     };
     let slot_end = slot_end_raw.max(slot);
+
+    let excluded_emode_positions =
+        exclude_emode_positions(&mut live_positions, cli.min_debt, cli.exclude_emode);
 
     let summary = summarize_market(
         total_obligations,
@@ -319,8 +335,12 @@ fn main() -> Result<()> {
         .cloned()
         .collect();
 
-    let stress_test =
-        run_stress_test_with_depeg(&live_positions, cli.min_debt, cli.stress_drop, cli.depeg_pct);
+    let stress_test = run_stress_test_with_depeg(
+        &live_positions,
+        cli.min_debt,
+        cli.stress_drop,
+        cli.depeg_pct,
+    );
     let mut ladder_drops = vec![5.0, 10.0, 20.0, 30.0];
     if !ladder_drops
         .iter()
@@ -351,6 +371,8 @@ fn main() -> Result<()> {
         top_risky_positions,
         stress_test,
         stress_ladder,
+        exclude_emode: cli.exclude_emode,
+        excluded_emode_positions,
     };
 
     print_report(&report);
@@ -549,8 +571,8 @@ mod tests {
         let mut obl = vec![0u8; MIN_OBLIGATION_LEN];
         obl[96..128].copy_from_slice(&[9u8; 32]); // unknown collateral reserve
         write_u64(&mut obl, 96 + 32, 1_000_000);
-        let pos = evaluate_obligation_live("OblUnknown", &obl, &HashMap::new(), &HashMap::new())
-            .unwrap();
+        let pos =
+            evaluate_obligation_live("OblUnknown", &obl, &HashMap::new(), &HashMap::new()).unwrap();
         assert_eq!(pos.unknown_reserve_refs, 1);
         assert_eq!(pos.status, "INCOMPLETE");
     }
@@ -685,7 +707,9 @@ mod tests {
             );
             assert!(is_stable_mint(mint));
         }
-        assert!(!is_stable_mint("So11111111111111111111111111111111111111112"));
+        assert!(!is_stable_mint(
+            "So11111111111111111111111111111111111111112"
+        ));
     }
 
     #[test]
@@ -833,6 +857,8 @@ mod tests {
             top_risky_positions: vec![],
             stress_test: run_stress_test(&[], 100.0, 10.0),
             stress_ladder: vec![],
+            exclude_emode: false,
+            excluded_emode_positions: 0,
         };
 
         // Clean summary + util threshold 99% -> 0 breaches (tiny $2.3K dust reserve ignored)
@@ -850,5 +876,56 @@ mod tests {
         report.summary.liquidatable_debt_usd = 85_000.0;
         let all_breaches = evaluate_ci_gates(&report, true, true, Some(95.0));
         assert_eq!(all_breaches.len(), 3);
+    }
+
+    #[test]
+    fn test_exclude_emode_positions_filters_loops_and_preserves_diagnostics() {
+        let mk = |pk: &str, egroup: u8, debt: f64, unknown_refs: usize| PositionRisk {
+            pubkey: pk.to_string(),
+            owner: format!("Owner_{pk}"),
+            elevation_group: egroup,
+            deposited_usd: debt * 1.1,
+            debt_usd: debt,
+            adj_debt_usd: debt,
+            unhealthy_borrow_usd: debt * 1.03,
+            volatile_collateral_usd: debt * 1.1,
+            stable_collateral_usd: 0.0,
+            volatile_unhealthy_usd: debt * 1.03,
+            stable_unhealthy_usd: 0.0,
+            volatile_debt_usd: 0.0,
+            stable_debt_usd: debt,
+            volatile_adj_debt_usd: 0.0,
+            stable_adj_debt_usd: debt,
+            health_factor: 1.03,
+            ltv_pct: 90.9,
+            bad_debt_usd: 0.0,
+            unknown_reserve_refs: unknown_refs,
+            status: "CRITICAL".to_string(),
+        };
+
+        let sample = vec![
+            mk("BasePos", 0, 50_000.0, 0),
+            mk("EmodeWhale", 1, 250_000.0, 0),
+            mk("EmodeDust", 2, 25.0, 0), // below $100 min_debt -> dropped, not counted as active excluded
+            mk("EmodeBroken", 1, 10_000.0, 1), // unknown_reserve_refs > 0 -> preserved for scan diagnostics
+        ];
+
+        // Flag off: untouched, 0 excluded
+        let mut off = sample.clone();
+        assert_eq!(exclude_emode_positions(&mut off, 100.0, false), 0);
+        assert_eq!(off.len(), 4);
+
+        // Flag on: active eMode excluded (count = 1), BasePos + EmodeBroken preserved
+        let mut on = sample;
+        let excluded = exclude_emode_positions(&mut on, 100.0, true);
+        assert_eq!(excluded, 1);
+        assert_eq!(on.len(), 2);
+        assert!(on.iter().any(|p| p.pubkey == "BasePos"));
+        assert!(on.iter().any(|p| p.pubkey == "EmodeBroken"));
+
+        let summary = summarize_market(4, 0, &on, 100.0, 0, 0, 0);
+        assert_eq!(summary.active_borrowers, 1);
+        assert_eq!(summary.unknown_reserve_refs, 1);
+        assert!((summary.total_borrowed_usd - 50_000.0).abs() < 1e-6);
     }
 }

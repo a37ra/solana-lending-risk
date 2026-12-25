@@ -14,7 +14,7 @@ then shows you exactly how much debt falls off the cliff at -5%, -10%, -20%, -30
 [![License: MIT](https://img.shields.io/badge/License-MIT-0D9468.svg?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-7C3AED.svg?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Solana](https://img.shields.io/badge/Solana-mainnet%20read--only-0F766E.svg?style=flat-square)](https://solana.com/)
-[![Tests](https://img.shields.io/badge/cargo%20test-14%2F14%20passing-15803D.svg?style=flat-square)](#testing)
+[![Tests](https://img.shields.io/badge/cargo%20test-15%2F15%20passing-15803D.svg?style=flat-square)](#testing)
 [![No API key](https://img.shields.io/badge/API%20keys-none-f43f5e.svg?style=flat-square)](#quickstart)
 
 [**Live dashboard**](https://a37ra.github.io/solana-lending-risk/) &nbsp;|&nbsp;
@@ -88,6 +88,7 @@ Open `docs/index.html` in a browser. Drag the crosshair on the chart or click a 
 | `--top <N>` | `10` | Positions shown in the risk zone table |
 | `--stress-drop <PCT>` | `10` | Highlighted correlated drawdown, in percent |
 | `--depeg-pct <PCT>` | `0` | Optional stablecoin collateral depeg shock, in percent |
+| `--exclude-emode` | `false` | Exclude eMode loop positions (`elevation_group > 0`) from risk summaries and tables |
 | `--json <PATH>` | none | Full structured report (`schema_version 1.2.0`) |
 | `--csv <PATH>` | none | All evaluated positions |
 | `--html <PATH>` | none | Self-contained interactive HTML report |
@@ -240,7 +241,7 @@ Decoders, the risk engine and the exporters are all public modules (`kamino`, `r
 cargo test
 ```
 
-14 tests: unit and regression tests (including a check that every `STABLE_MINTS` entry is a valid 32-byte pubkey, HF histogram, debt-at-risk ordering, stablecoin depeg stress-testing, and CI exit gates) plus a golden integration test that decodes real mainnet binary accounts and compares them with Kamino's official API output.
+15 tests: unit and regression tests (including a check that every `STABLE_MINTS` entry is a valid 32-byte pubkey, HF histogram, debt-at-risk ordering, stablecoin depeg stress-testing, `--exclude-emode` filtering, and CI exit gates) plus a golden integration test that decodes real mainnet binary accounts and compares them with Kamino's official API output.
 
 ---
 
