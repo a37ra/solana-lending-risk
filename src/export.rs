@@ -390,6 +390,42 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         ));
     }
 
+    // 3b. Dynamic debt-wall summary from actual HF histogram (never hardcoded)
+    let depth_insight = {
+        let risk_bands: Vec<_> = report
+            .hf_histogram
+            .iter()
+            .filter(|b| matches!(b.label, "< 1.00" | "1.00 - 1.05" | "1.05 - 1.10" | "1.10 - 1.15"))
+            .collect();
+        let top_risk = risk_bands
+            .iter()
+            .copied()
+            .max_by(|a, b| a.debt_usd.partial_cmp(&b.debt_usd).unwrap_or(std::cmp::Ordering::Equal));
+        let top_any = report
+            .hf_histogram
+            .iter()
+            .max_by(|a, b| a.debt_usd.partial_cmp(&b.debt_usd).unwrap_or(std::cmp::Ordering::Equal));
+
+        match top_risk {
+            Some(b) if b.debt_usd > 0.0 => format!(
+                "Largest near-term debt wall sits in <strong>{}</strong> (<strong>{}</strong>, {:.1}% of market debt across {} positions).",
+                html_escape(b.label),
+                fmt_usd_html(b.debt_usd),
+                b.share_pct,
+                fmt_int_commas(b.count)
+            ),
+            _ => match top_any {
+                Some(b) if b.debt_usd > 0.0 => format!(
+                    "No significant debt below 1.15 HF; largest concentration sits in <strong>{}</strong> (<strong>{}</strong>, {:.1}%).",
+                    html_escape(b.label),
+                    fmt_usd_html(b.debt_usd),
+                    b.share_pct
+                ),
+                _ => "No active borrower debt in this snapshot.".to_string(),
+            },
+        }
+    };
+
     // 4. Compact numeric array for instant client-side 0%..-40% cliff curve & slider simulation
     let compact_positions: Vec<[f64; 8]> = all_positions
         .iter()
@@ -407,6 +443,9 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         })
         .collect();
     let positions_json = serde_json::to_string(&compact_positions).unwrap_or_else(|_| "[]".into());
+    let report_json = serde_json::to_string(report)
+        .unwrap_or_else(|_| "{}".into())
+        .replace("</", "<\\/");
 
     let liq_val_cls = if s.bad_debt_usd > 0.0 || s.liquidatable_count > 0 {
         "tk-val crit-txt"
@@ -445,9 +484,9 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
     --border: rgba(255, 255, 255, 0.075);
     --border-strong: rgba(255, 255, 255, 0.13);
     --text: #f4f4f5;
-    --text-sec: #d4d4d8;
-    --muted: #a1a1aa;
-    --dim: #71717a;
+    --text-sec: #e4e4e7;
+    --muted: #b8bcc6;
+    --dim: #9296a3;
     --rose: #f43f5e;
     --rose-bright: #fb7185;
     --rose-soft: rgba(244, 63, 94, 0.14);
@@ -641,13 +680,13 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   .ticker-metrics {{
     display: flex; flex-wrap: wrap; align-items: center; gap: 14px 26px;
   }}
-  .tk-item {{ display: flex; flex-direction: column; gap: 1px; }}
-  .tk-lbl {{ font-size: 11px; font-weight: 500; color: var(--dim); }}
+  .tk-item {{ display: flex; flex-direction: column; gap: 2px; }}
+  .tk-lbl {{ font-size: 11.5px; font-weight: 500; color: var(--muted); }}
   .tk-val {{
-    font-family: var(--mono); font-size: 14.5px; font-weight: 600; color: var(--text);
+    font-family: var(--mono); font-size: 15px; font-weight: 600; color: var(--text);
     font-variant-numeric: tabular-nums;
   }}
-  .tk-sub {{ font-family: var(--mono); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }}
+  .tk-sub {{ font-family: var(--mono); font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }}
   .muted {{ color: var(--muted); }}
   .dim {{ color: var(--dim); }}
   .crit-txt {{ color: var(--rose-bright); }}
@@ -676,28 +715,71 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
     border-right: 1px solid var(--border);
   }}
   .chart-toolbar {{
-    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-    gap: 14px; margin-bottom: 14px;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+    gap: 12px; margin-bottom: 12px;
   }}
   .shock-headline {{
-    display: flex; flex-direction: column; gap: 3px;
+    display: flex; flex-direction: column; gap: 5px;
   }}
   .shock-main {{
-    font-size: 18px; font-weight: 700; letter-spacing: -0.02em; color: var(--text);
+    font-size: 19px; font-weight: 700; letter-spacing: -0.02em; color: var(--text);
+    line-height: 1.25;
   }}
   .shock-debt {{ color: var(--rose-bright); font-family: var(--mono); font-variant-numeric: tabular-nums; }}
   .shock-pct {{
-    font-family: var(--mono); font-size: 15px; color: var(--text);
-    background: rgba(255, 255, 255, 0.08); padding: 1px 7px; border-radius: 5px;
+    font-family: var(--mono); font-size: 15.5px; color: var(--text);
+    background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 1px 8px; border-radius: 5px;
     font-variant-numeric: tabular-nums;
   }}
-  .shock-sub {{
-    font-family: var(--mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+  .pin-status {{
+    display: inline-flex; align-items: center; gap: 7px; width: fit-content;
+    font-family: var(--mono); font-size: 11.5px; color: var(--muted);
   }}
-  .shock-sub strong {{ color: var(--text-sec); font-weight: 600; }}
+  .hint-dot {{
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--rose);
+    box-shadow: 0 0 8px rgba(244, 63, 94, 0.7);
+    flex-shrink: 0;
+  }}
+  .hint-dot.preview {{ background: var(--amber-bright); box-shadow: 0 0 8px rgba(251, 191, 36, 0.65); }}
+
+  /* Fixed 4-metric readout strip ABOVE chart (never covers the curve) */
+  .hud-strip {{
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    margin-bottom: 12px;
+  }}
+  .hud-card {{
+    background: #111218; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 2px;
+  }}
+  .hud-k {{
+    font-size: 11px; color: var(--dim); font-weight: 500;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
+  .hud-v {{
+    font-family: var(--mono); font-size: 13.5px; font-weight: 600; color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }}
+  .hud-v.rose {{ color: var(--rose-bright); }}
+  .hud-v.amber {{ color: var(--amber-bright); }}
 
   .ctrl-wrap {{
-    display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 240px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px;
+  }}
+  .export-group {{
+    display: inline-flex; align-items: center; gap: 5px;
+  }}
+  .exp-btn {{
+    display: inline-flex; align-items: center; gap: 5px;
+    background: #14151c; color: var(--text-sec); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px;
+    font-family: var(--mono); font-size: 11.5px; font-weight: 600;
+    cursor: pointer; text-decoration: none;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }}
+  .exp-btn:hover {{
+    background: rgba(255, 255, 255, 0.07); border-color: var(--border-strong); color: #ffffff;
   }}
   .preset-seg {{
     display: inline-flex; padding: 3px; border-radius: 7px;
@@ -705,54 +787,70 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   }}
   .p-btn {{
     background: transparent; color: var(--muted); border: none; border-radius: 5px;
-    padding: 4px 10px; font-family: var(--mono); font-size: 12px; font-weight: 600;
+    padding: 5px 11px; font-family: var(--mono); font-size: 12px; font-weight: 600;
     cursor: pointer; transition: all 0.16s ease; outline: none;
     font-variant-numeric: tabular-nums;
   }}
-  .p-btn:hover {{ color: var(--text); background: rgba(255, 255, 255, 0.05); }}
+  .p-btn:hover {{ color: var(--text); background: rgba(255, 255, 255, 0.06); }}
   .p-btn.active {{
     background: var(--rose); color: #ffffff;
     box-shadow: 0 2px 10px rgba(244, 63, 94, 0.4);
   }}
-  .slider-box {{ width: 100%; display: flex; align-items: center; gap: 8px; }}
+
+  /* Full-width slider aligned 1:1 with the SVG X-axis plot area (PAD_L=16, PAD_R=72 of 640) */
+  .slider-aligned {{
+    margin-top: 10px;
+    padding-left: calc(16 / 640 * 100%);
+    padding-right: calc(72 / 640 * 100%);
+  }}
+  .slider-box {{ width: 100%; display: flex; align-items: center; }}
   input[type=range] {{
-    -webkit-appearance: none; appearance: none; width: 100%; height: 4px;
+    -webkit-appearance: none; appearance: none; width: 100%; height: 5px;
     border-radius: 999px; background: #27272a; outline: none; cursor: pointer;
+    margin: 0;
   }}
   input[type=range]::-webkit-slider-thumb {{
     -webkit-appearance: none; appearance: none;
-    width: 14px; height: 14px; border-radius: 50%;
+    width: 15px; height: 15px; border-radius: 50%;
     background: #ffffff; border: 3px solid var(--rose);
     box-shadow: 0 0 12px rgba(244, 63, 94, 0.65);
     transition: transform 0.14s ease;
   }}
-  input[type=range]::-webkit-slider-thumb:hover {{ transform: scale(1.18); }}
+  input[type=range]::-webkit-slider-thumb:hover {{ transform: scale(1.16); }}
   input[type=range]::-moz-range-thumb {{
-    width: 14px; height: 14px; border-radius: 50%;
+    width: 15px; height: 15px; border-radius: 50%;
     background: #ffffff; border: 3px solid var(--rose);
   }}
 
   .svg-canvas {{
-    background: #0a0b0f; border: 1px solid var(--border); border-radius: 8px;
-    padding: 8px 6px 4px; position: relative;
+    background: linear-gradient(180deg, #0b0c11 0%, #090a0e 100%);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 0 4px; position: relative;
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
   }}
   svg#cliffSvg {{
     width: 100%; height: auto; display: block; cursor: crosshair; user-select: none;
+    touch-action: none;
   }}
   .curve-draw {{
-    stroke-dasharray: 1600;
-    animation: drawLine 1.1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    stroke-dasharray: 1800;
+    animation: drawLine 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }}
   .chart-foot {{
-    margin-top: 10px; display: flex; flex-wrap: wrap; justify-content: space-between;
-    gap: 8px; font-size: 12px; color: var(--dim); line-height: 1.45;
+    margin-top: 12px; display: flex; flex-direction: column; gap: 8px;
+    font-size: 12.5px; color: var(--muted); line-height: 1.5;
   }}
-  .chart-foot strong {{ color: var(--muted); font-weight: 500; }}
-  .chart-foot code {{ font-family: var(--mono); font-size: 11.5px; color: var(--muted); }}
-  .legend {{ display: inline-flex; align-items: center; gap: 14px; font-family: var(--mono); font-size: 11px; color: var(--muted); }}
-  .leg-i {{ display: inline-flex; align-items: center; gap: 5px; }}
-  .leg-s {{ width: 11px; height: 2px; background: var(--rose); display: inline-block; }}
-  .leg-d {{ width: 11px; height: 0; border-top: 2px dashed var(--amber); display: inline-block; }}
+  .chart-foot strong {{ color: var(--text); font-weight: 600; }}
+  .chart-foot code {{ font-family: var(--mono); font-size: 12px; color: var(--text-sec); }}
+  .legend {{
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-sec);
+  }}
+  .leg-i {{ display: inline-flex; align-items: center; gap: 6px; }}
+  .leg-s {{ width: 12px; height: 2.5px; background: var(--rose); display: inline-block; border-radius: 2px; }}
+  .leg-d {{ width: 12px; height: 0; border-top: 2px dashed var(--amber); display: inline-block; }}
+  .leg-b {{ width: 8px; height: 10px; border-radius: 1.5px; background: rgba(244, 63, 94, 0.42); display: inline-block; }}
 
   /* Orderbook-Style HF Depth Pane */
   .ob-pane {{
@@ -963,6 +1061,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
     .term-grid {{ grid-template-columns: 1fr; }}
     .chart-pane {{ border-right: none; border-bottom: 1px solid var(--border); }}
     .ctrl-wrap {{ align-items: flex-start; }}
+    .hud-strip {{ grid-template-columns: repeat(2, 1fr); }}
     .foot-grid {{ grid-template-columns: 1fr; }}
   }}
 </style>
@@ -1076,7 +1175,10 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
             <div class="shock-main">
               <span id="heroDebt" class="shock-debt">-</span> enters liquidation at <span id="heroDrop" class="shock-pct">-{init_drop}%</span>
             </div>
-            <div id="heroSub" class="shock-sub">-</div>
+            <div class="pin-status">
+              <span id="hintDot" class="hint-dot"></span>
+              <span id="hintTxt">Selected -{init_drop}% &middot; Click or drag chart, or use slider below</span>
+            </div>
           </div>
 
           <div class="ctrl-wrap">
@@ -1086,23 +1188,52 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
               <button type="button" class="p-btn" data-drop="20">-20%</button>
               <button type="button" class="p-btn" data-drop="30">-30%</button>
             </div>
-            <div class="slider-box">
-              <input id="dropSlider" type="range" min="0" max="40" step="1" value="{init_drop}" aria-label="Non-stablecoin drawdown shock percentage" />
+            <div class="export-group">
+              <button type="button" id="btnExportJson" class="exp-btn" title="Download full risk snapshot & drawdown curve as JSON">JSON &#8595;</button>
+              <button type="button" id="btnExportCsv" class="exp-btn" title="Download 0%..-40% drawdown curve as CSV">CSV &#8595;</button>
             </div>
           </div>
         </div>
 
-        <div class="svg-canvas">
-          <svg id="cliffSvg" viewBox="0 0 640 272" role="img" aria-label="Debt entering liquidation versus non-stablecoin drawdown"></svg>
+        <!-- Fixed 4-metric HUD strip above chart (never blocks the curve) -->
+        <div class="hud-strip">
+          <div class="hud-card">
+            <span class="hud-k">Positions &lt; 1.00 HF</span>
+            <span id="hudPos" class="hud-v">-</span>
+          </div>
+          <div class="hud-card">
+            <span class="hud-k">Share of Market Debt</span>
+            <span id="hudShare" class="hud-v rose">-</span>
+          </div>
+          <div class="hud-card">
+            <span class="hud-k">New Liq. in 1% Band</span>
+            <span id="hudWave" class="hud-v">-</span>
+          </div>
+          <div class="hud-card">
+            <span class="hud-k">Min. Bad Debt</span>
+            <span id="hudBad" class="hud-v amber">-</span>
+          </div>
+        </div>
+
+        <div id="chartBox" class="svg-canvas">
+          <svg id="cliffSvg" viewBox="0 0 640 278" role="img" tabindex="0" aria-label="Debt entering liquidation versus non-stablecoin drawdown"></svg>
+        </div>
+
+        <!-- Full-width slider pixel-aligned 1:1 with the chart X-axis (0% to -40%) -->
+        <div class="slider-aligned">
+          <div class="slider-box">
+            <input id="dropSlider" type="range" min="0" max="40" step="0.5" value="{init_drop}" aria-label="Non-stablecoin drawdown shock percentage" />
+          </div>
         </div>
 
         <div class="chart-foot">
-          <span>
-            <strong>Definition:</strong> Post-shock debt of obligations dropping below <code>1.00 HF</code> (prior to liquidator fills). Volatile collateral &amp; debt scale together; <code>STABLE_MINTS</code> stay at <code>$1.00</code> (depeg not modeled).
-          </span>
           <span class="legend">
-            <span class="leg-i"><span class="leg-s"></span>Debt &lt; 1.00 HF</span>
-            <span class="leg-i"><span class="leg-d"></span>LB Bad Debt</span>
+            <span class="leg-i"><span class="leg-s"></span>Cumulative Debt &lt; 1.00 HF</span>
+            <span class="leg-i"><span class="leg-b"></span>New Liq. per 1% Drop <span id="barPeakLbl" class="dim"></span></span>
+            <span class="leg-i"><span class="leg-d"></span>Min. Bad Debt (lower bound)</span>
+          </span>
+          <span>
+            <strong>Model:</strong> Post-shock debt of positions falling below <code>1.00 HF</code> (before liquidator fills). Volatile collateral &amp; debt scale together; <code>STABLE_MINTS</code> stay at <code>$1.00</code>. Min. Bad Debt = <code>max(0, debt - collateral)</code> before slippage.
           </span>
         </div>
       </div>
@@ -1126,7 +1257,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         </div>
 
         <div class="ob-foot">
-          Dense debt walls in <strong>1.05 - 1.15</strong> create sharp non-linear liquidation cliffs past a 6-12% collateral drop.
+          {depth_insight}
           <div class="whale-chip">
             <span class="dim">Top-10 Wallets</span>
             <span>{top10_profile}</span>
@@ -1164,8 +1295,13 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   <!-- Risk Zone Positions Section -->
   <section id="positions" class="sec-panel reveal">
     <div class="sec-head">
-      <h2>Positions in the Risk Zone (HF &lt; 1.15), by Severity &amp; Debt</h2>
-      <span class="sec-desc">Top {top_count} obligations &middot; Grouped by severity tier (&lt;1.00, 1.00-1.05, 1.05-1.15), sorted by USD debt &middot; Click address for Solscan</span>
+      <div>
+        <h2>Positions in the Risk Zone (HF &lt; 1.15), by Severity &amp; Debt</h2>
+        <span class="sec-desc">Top {top_count} obligations &middot; Grouped by severity tier (&lt;1.00, 1.00-1.05, 1.05-1.15), sorted by USD debt &middot; Click address for Solscan</span>
+      </div>
+      <div class="export-group">
+        <button type="button" id="btnExportPosCsv" class="exp-btn" title="Download risk-zone positions as CSV">Positions CSV &#8595;</button>
+      </div>
     </div>
     <div class="table-wrap">
       <table>
@@ -1190,7 +1326,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
   <section id="verification" class="sec-panel reveal">
     <div class="sec-head">
       <h2>Independent Cross-Validation</h2>
-      <span class="sec-desc">Measured deltas against Kamino official refreshedStats API &amp; saved mainnet binary accounts (12/12 cargo tests passing)</span>
+      <span class="sec-desc">Measured deltas against Kamino official refreshedStats API &amp; saved mainnet binary accounts (15/15 cargo tests passing)</span>
     </div>
     <div class="table-wrap">
       <table>
@@ -1223,7 +1359,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
           </tr>
           <tr>
             <td class="strong">Golden Fixture (CI)</td>
-            <td class="muted wrap-cell">Real mainnet binary accounts at Slot 484259686 (1CveXd..6r3N) + 12/12 cargo test suite</td>
+            <td class="muted wrap-cell">Real mainnet binary accounts at Slot 484259686 (1CveXd..6r3N) + 15/15 cargo test suite</td>
             <td class="num">0.062%</td>
             <td class="num">0.062%</td>
             <td class="num">0.000%</td>
@@ -1250,6 +1386,8 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         <h4>Verification</h4>
         <a href="https://github.com/a37ra/solana-lending-risk/blob/main/tests/golden_mainnet.rs" target="_blank" rel="noopener">Mainnet Golden Fixture Test</a>
         <a href="https://github.com/a37ra/solana-lending-risk/blob/main/scripts/verify_vs_kamino_api.py" target="_blank" rel="noopener">Kamino API Cross-Validator</a>
+        <a href="snapshot.json" target="_blank" rel="noopener">Raw Snapshot JSON</a>
+        <a href="positions.csv" target="_blank" rel="noopener">All Positions CSV</a>
         <a href="https://solscan.io/account/{market_addr}" target="_blank" rel="noopener">Market Account on Solscan</a>
       </div>
     </div>
@@ -1268,6 +1406,7 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
 
 <script>
   const POSITIONS = {positions_json};
+  const REPORT_DATA = {report_json};
   const SNAPSHOT_UNIX = {timestamp_unix};
   const slider = document.getElementById('dropSlider');
   const presetBtns = document.querySelectorAll('.p-btn');
@@ -1346,7 +1485,11 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
     }}, 120);
   }});
 
-  // Precompute 0%..-40% cliff curve across all active obligations
+  // Precompute high-resolution 0%..-40% cliff curve (0.25% step = 161 exact on-chain samples)
+  const MAX_DROP = 40;
+  const STEP_PCT = 0.25;
+  const NUM_STEPS = Math.round(MAX_DROP / STEP_PCT);
+
   function evalDrop(dropPct) {{
     const factor = 1 - dropPct / 100;
     let totalDebt = 0, atRisk = 0, riskDebt = 0, badDebt = 0;
@@ -1370,137 +1513,454 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
 
   const CURVE = [];
   let maxCurveY = 1;
-  for (let d = 0; d <= 40; d++) {{
-    const pt = evalDrop(d);
+  for (let i = 0; i <= NUM_STEPS; i++) {{
+    const pt = evalDrop(i * STEP_PCT);
     CURVE.push(pt);
     if (pt.riskDebt > maxCurveY) maxCurveY = pt.riskDebt;
   }}
   if (CURVE.length > 0 && CURVE[0].totalDebt > 0) {{
-    maxCurveY = Math.max(maxCurveY * 1.1, CURVE[0].totalDebt * 0.25);
+    maxCurveY = Math.max(maxCurveY * 1.12, CURVE[0].totalDebt * 0.25);
   }}
 
-  // TradingView-style layout with Y-axis on the RIGHT
-  const W = 640, H = 272, PAD_L = 16, PAD_R = 68, PAD_T = 16, PAD_B = 28;
+  // Per-1% marginal liquidation waves (rendered as subtle volume-style bars at chart bottom)
+  const WAVES = [];
+  let maxWaveDebt = 1;
+  for (let d = 1; d <= MAX_DROP; d++) {{
+    const prev = CURVE[Math.round((d - 1) / STEP_PCT)].riskDebt;
+    const curr = CURVE[Math.round(d / STEP_PCT)].riskDebt;
+    const delta = Math.max(0, curr - prev);
+    WAVES.push(delta);
+    if (delta > maxWaveDebt) maxWaveDebt = delta;
+  }}
+
+  // Interpolate smoothly between 0.25% samples so cursor motion has zero stair-stepping
+  function sampleCurve(dropPct) {{
+    const clamped = Math.max(0, Math.min(MAX_DROP, dropPct));
+    const exactIdx = clamped / STEP_PCT;
+    const i0 = Math.floor(exactIdx);
+    const i1 = Math.min(NUM_STEPS, i0 + 1);
+    const t = exactIdx - i0;
+    const a = CURVE[i0], b = CURVE[i1];
+    const bandIdx = Math.max(0, Math.min(MAX_DROP - 1, Math.ceil(clamped) - 1));
+    return {{
+      dropPct: clamped,
+      atRisk: a.atRisk + (b.atRisk - a.atRisk) * t,
+      riskDebt: a.riskDebt + (b.riskDebt - a.riskDebt) * t,
+      badDebt: a.badDebt + (b.badDebt - a.badDebt) * t,
+      sharePct: a.sharePct + (b.sharePct - a.sharePct) * t,
+      waveDebt: clamped < 0.05 ? 0 : WAVES[bandIdx]
+    }};
+  }}
+
+  function fmtDrop(d) {{
+    if (d < 0.05) return '0%';
+    const rounded = Math.round(d * 10) / 10;
+    return '-' + (Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)) + '%';
+  }}
+
+  // Fritsch-Carlson monotone cubic Hermite spline (smooth curves with zero overshoot)
+  function monotonePath(xs, ys) {{
+    const n = xs.length;
+    if (n === 0) return '';
+    if (n === 1) return `M${{xs[0].toFixed(1)}},${{ys[0].toFixed(1)}}`;
+    const dx = new Array(n - 1);
+    const slope = new Array(n - 1);
+    for (let i = 0; i < n - 1; i++) {{
+      dx[i] = xs[i + 1] - xs[i];
+      slope[i] = (ys[i + 1] - ys[i]) / dx[i];
+    }}
+    const m = new Array(n);
+    m[0] = slope[0];
+    m[n - 1] = slope[n - 2];
+    for (let i = 1; i < n - 1; i++) {{
+      if (slope[i - 1] * slope[i] <= 0) {{
+        m[i] = 0;
+      }} else {{
+        m[i] = (slope[i - 1] + slope[i]) / 2;
+      }}
+    }}
+    for (let i = 0; i < n - 1; i++) {{
+      if (Math.abs(slope[i]) < 1e-9) {{
+        m[i] = 0;
+        m[i + 1] = 0;
+      }} else {{
+        const a = m[i] / slope[i];
+        const b = m[i + 1] / slope[i];
+        const h = Math.hypot(a, b);
+        if (h > 3) {{
+          const s = 3 / h;
+          m[i] = s * a * slope[i];
+          m[i + 1] = s * b * slope[i];
+        }}
+      }}
+    }}
+    let d = `M${{xs[0].toFixed(1)}},${{ys[0].toFixed(1)}}`;
+    for (let i = 0; i < n - 1; i++) {{
+      const c1x = xs[i] + dx[i] / 3;
+      const c1y = ys[i] + (m[i] * dx[i]) / 3;
+      const c2x = xs[i + 1] - dx[i] / 3;
+      const c2y = ys[i + 1] - (m[i + 1] * dx[i]) / 3;
+      d += ` C${{c1x.toFixed(1)}},${{c1y.toFixed(1)}} ${{c2x.toFixed(1)}},${{c2y.toFixed(1)}} ${{xs[i + 1].toFixed(1)}},${{ys[i + 1].toFixed(1)}}`;
+    }}
+    return d;
+  }}
+
+  // TradingView-style layout with Y-axis on the RIGHT, zero-rebuild overlay, and tick collision avoidance
+  const W = 640, H = 278, PAD_L = 16, PAD_R = 72, PAD_T = 16, PAD_B = 30;
   const CW = W - PAD_L - PAD_R, CH = H - PAD_T - PAD_B;
-  const xOf = d => PAD_L + (d / 40) * CW;
+  const xOf = d => PAD_L + (d / MAX_DROP) * CW;
   const yOf = v => PAD_T + CH - Math.min(1, Math.max(0, v / maxCurveY)) * CH;
 
-  let firstDraw = true;
-  function renderSvg(activeDrop) {{
-    let out = `<defs>
-      <linearGradient id="cliffArea" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.26"/>
-        <stop offset="100%" stop-color="#f43f5e" stop-opacity="0.0"/>
-      </linearGradient>
-    </defs>`;
+  let ov = null;
+  function buildChartStatic() {{
+    const xs = [], ysDebt = [], ysBad = [];
+    for (let i = 0; i <= NUM_STEPS; i += 2) {{
+      xs.push(xOf(CURVE[i].dropPct));
+      ysDebt.push(yOf(CURVE[i].riskDebt));
+      ysBad.push(yOf(CURVE[i].badDebt));
+    }}
+    const dPath = monotonePath(xs, ysDebt);
+    const badPath = monotonePath(xs, ysBad);
+    const areaPath = `${{dPath}} L${{xOf(MAX_DROP).toFixed(1)}},${{(PAD_T + CH).toFixed(1)}} L${{xOf(0).toFixed(1)}},${{(PAD_T + CH).toFixed(1)}} Z`;
 
-    // Horizontal grid + Right-side Y-axis ticks
+    let grid = '';
     for (let i = 0; i <= 4; i++) {{
       const val = (maxCurveY * i) / 4;
-      const y = yOf(val).toFixed(1);
-      out += `<line x1="${{PAD_L}}" y1="${{y}}" x2="${{W - PAD_R}}" y2="${{y}}" stroke="#171820" stroke-width="1"/>`;
-      out += `<text x="${{W - PAD_R + 8}}" y="${{Number(y) + 3.5}}" text-anchor="start" fill="#71717a" font-family="ui-monospace, Consolas, monospace" font-size="10.5">${{val === 0 ? '$0' : fmtUsd(val)}}</text>`;
+      const y = yOf(val);
+      grid += `<line x1="${{PAD_L}}" y1="${{y.toFixed(1)}}" x2="${{W - PAD_R}}" y2="${{y.toFixed(1)}}" stroke="#1b1c26" stroke-width="1" ${{i > 0 && i < 4 ? 'stroke-dasharray="2 4"' : ''}}/>`;
+      grid += `<text class="y-tick" data-y="${{y.toFixed(1)}}" x="${{W - PAD_R + 9}}" y="${{(y + 4).toFixed(1)}}" text-anchor="start" fill="#a1a1aa" font-family="ui-monospace, Consolas, monospace" font-size="11.5">${{val === 0 ? '$0' : fmtUsd(val)}}</text>`;
     }}
-    // Vertical grid + X-axis ticks
-    for (let d = 0; d <= 40; d += 10) {{
-      const x = xOf(d).toFixed(1);
-      out += `<line x1="${{x}}" y1="${{PAD_T}}" x2="${{x}}" y2="${{PAD_T + CH}}" stroke="#15161d" stroke-width="1"/>`;
-      out += `<text x="${{x}}" y="${{H - 8}}" text-anchor="middle" fill="#71717a" font-family="ui-monospace, Consolas, monospace" font-size="10.5">${{d === 0 ? '0%' : '-' + d + '%'}}</text>`;
+    for (let d = 0; d <= MAX_DROP; d += 5) {{
+      const x = xOf(d);
+      const isMajor = d % 10 === 0;
+      grid += `<line x1="${{x.toFixed(1)}}" y1="${{PAD_T}}" x2="${{x.toFixed(1)}}" y2="${{PAD_T + CH}}" stroke="${{isMajor ? '#1b1c26' : '#13141c'}}" stroke-width="1"/>`;
+      if (isMajor) {{
+        grid += `<text class="x-tick" data-x="${{x.toFixed(1)}}" x="${{x.toFixed(1)}}" y="${{H - 8}}" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace, Consolas, monospace" font-size="11.5">${{d === 0 ? '0%' : '-' + d + '%'}}</text>`;
+      }}
     }}
 
-    let dPath = '', badPath = '';
-    for (let d = 0; d <= 40; d++) {{
-      const x = xOf(d).toFixed(1);
-      const y = yOf(CURVE[d].riskDebt).toFixed(1);
-      const yb = yOf(CURVE[d].badDebt).toFixed(1);
-      dPath += (d === 0 ? 'M' : 'L') + x + ',' + y + ' ';
-      badPath += (d === 0 ? 'M' : 'L') + x + ',' + yb + ' ';
+    // Subtle marginal liquidation bars (new debt entering liquidation per 1% drop)
+    let waveBars = '<g id="waveBars">';
+    const barW = Math.max(3, (CW / MAX_DROP) * 0.62);
+    const maxBarH = CH * 0.24;
+    for (let d = 1; d <= MAX_DROP; d++) {{
+      const h = (WAVES[d - 1] / maxWaveDebt) * maxBarH;
+      if (h < 0.8) continue;
+      const bx = xOf(d - 0.5) - barW / 2;
+      const by = PAD_T + CH - h;
+      waveBars += `<rect class="w-bar" data-band="${{d}}" x="${{bx.toFixed(1)}}" y="${{by.toFixed(1)}}" width="${{barW.toFixed(1)}}" height="${{h.toFixed(1)}}" rx="1.5" fill="rgba(244,63,94,0.17)"/>`;
     }}
-    const areaPath = `${{dPath}}L${{xOf(40).toFixed(1)}},${{(PAD_T + CH).toFixed(1)}} L${{xOf(0).toFixed(1)}},${{(PAD_T + CH).toFixed(1)}} Z`;
-    const drawCls = firstDraw ? 'curve-draw' : '';
+    waveBars += '</g>';
 
-    out += `<path d="${{areaPath}}" fill="url(#cliffArea)"/>`;
-    out += `<path d="${{badPath}}" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="4 3"/>`;
-    out += `<path class="${{drawCls}}" d="${{dPath}}" fill="none" stroke="#f43f5e" stroke-width="2.3" stroke-linejoin="round"/>`;
+    const barPeakEl = document.getElementById('barPeakLbl');
+    if (barPeakEl && maxWaveDebt > 1) {{
+      barPeakEl.textContent = '(peak +' + fmtUsd(maxWaveDebt) + ')';
+    }}
 
-    // Crosshair + Right-Axis Live Value Pill (TradingView style)
-    const pt = CURVE[activeDrop];
-    const cx = xOf(activeDrop);
-    const cy = yOf(pt.riskDebt);
+    svg.innerHTML = `<defs>
+      <linearGradient id="cliffAreaDim" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.11"/>
+        <stop offset="100%" stop-color="#f43f5e" stop-opacity="0.0"/>
+      </linearGradient>
+      <linearGradient id="cliffAreaLit" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.32"/>
+        <stop offset="100%" stop-color="#f43f5e" stop-opacity="0.02"/>
+      </linearGradient>
+      <filter id="lineGlow" x="-10%" y="-20%" width="120%" height="140%">
+        <feGaussianBlur stdDeviation="2.2" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <clipPath id="activeClip"><rect id="activeClipRect" x="${{PAD_L}}" y="${{PAD_T - 4}}" width="0" height="${{CH + 8}}"/></clipPath>
+    </defs>
+    ${{grid}}
+    ${{waveBars}}
+    <path d="${{areaPath}}" fill="url(#cliffAreaDim)"/>
+    <path d="${{areaPath}}" fill="url(#cliffAreaLit)" clip-path="url(#activeClip)"/>
+    <path d="${{badPath}}" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.88"/>
+    <path class="curve-draw" d="${{dPath}}" fill="none" stroke="#f43f5e" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" opacity="0.48"/>
+    <path class="curve-draw" d="${{dPath}}" fill="none" stroke="#fb7185" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#activeClip)" filter="url(#lineGlow)"/>
+    <g id="chartOverlay" pointer-events="none">
+      <line id="hoverGuide" x1="0" y1="${{PAD_T}}" x2="0" y2="${{PAD_T + CH}}" stroke="rgba(255,255,255,0.13)" stroke-width="1" opacity="0"/>
+      <line id="xhairV" x1="0" y1="${{PAD_T}}" x2="0" y2="${{PAD_T + CH}}" stroke="rgba(255,255,255,0.24)" stroke-width="1" stroke-dasharray="3 3"/>
+      <line id="xhairH" x1="${{PAD_L}}" y1="0" x2="${{W - PAD_R}}" y2="0" stroke="rgba(244,63,94,0.45)" stroke-width="1" stroke-dasharray="3 3"/>
+      <circle id="dotBad" cx="0" cy="0" r="3.2" fill="#f59e0b" stroke="#0b0c11" stroke-width="1.5" opacity="0"/>
+      <circle id="dotHalo" cx="0" cy="0" r="10.5" fill="rgba(244,63,94,0.22)"/>
+      <circle id="dotMain" cx="0" cy="0" r="4.4" fill="#f43f5e" stroke="#ffffff" stroke-width="1.8"/>
+      <g id="yPillG">
+        <rect id="yPillRect" x="${{W - PAD_R + 3}}" y="0" width="66" height="20" rx="4" fill="#f43f5e"/>
+        <text id="yPillTxt" x="${{W - PAD_R + 36}}" y="0" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, Consolas, monospace" font-weight="600" font-size="11">$0</text>
+      </g>
+      <g id="xPillG">
+        <rect id="xPillRect" x="0" y="${{PAD_T + CH + 4}}" width="48" height="19" rx="4" fill="#27272a" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
+        <text id="xPillTxt" x="0" y="${{PAD_T + CH + 17}}" text-anchor="middle" fill="#f4f4f5" font-family="ui-monospace, Consolas, monospace" font-weight="600" font-size="10.5">-10%</text>
+      </g>
+    </g>
+    <rect id="hitArea" x="${{PAD_L}}" y="${{PAD_T}}" width="${{CW}}" height="${{CH}}" fill="transparent" style="cursor:pointer"/>`;
 
-    out += `<line x1="${{cx.toFixed(1)}}" y1="${{PAD_T}}" x2="${{cx.toFixed(1)}}" y2="${{PAD_T + CH}}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="3 3"/>`;
-    out += `<line x1="${{PAD_L}}" y1="${{cy.toFixed(1)}}" x2="${{W - PAD_R}}" y2="${{cy.toFixed(1)}}" stroke="rgba(244,63,94,0.45)" stroke-width="1" stroke-dasharray="3 3"/>`;
-    out += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="9" fill="rgba(244,63,94,0.22)"/>`;
-    out += `<circle cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="4.2" fill="#f43f5e" stroke="#ffffff" stroke-width="1.7"/>`;
-
-    // Right Y-axis active pill
-    const pillY = Math.max(PAD_T, Math.min(PAD_T + CH - 18, cy - 9));
-    out += `<rect x="${{W - PAD_R + 3}}" y="${{pillY.toFixed(1)}}" width="62" height="18" rx="3" fill="#f43f5e"/>`;
-    out += `<text x="${{W - PAD_R + 34}}" y="${{(pillY + 12.5).toFixed(1)}}" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, Consolas, monospace" font-weight="600" font-size="10.5">${{fmtUsd(pt.riskDebt)}}</text>`;
-
-    // Bottom X-axis active pill
-    const pillX = Math.max(PAD_L, Math.min(W - PAD_R - 36, cx - 18));
-    out += `<rect x="${{pillX.toFixed(1)}}" y="${{PAD_T + CH + 4}}" width="36" height="17" rx="3" fill="#27272a"/>`;
-    out += `<text x="${{(pillX + 18).toFixed(1)}}" y="${{PAD_T + CH + 15.5}}" text-anchor="middle" fill="#f4f4f5" font-family="ui-monospace, Consolas, monospace" font-weight="600" font-size="10">-${{activeDrop}}%</text>`;
-
-    svg.innerHTML = out;
-    firstDraw = false;
+    const barMap = new Map();
+    svg.querySelectorAll('.w-bar').forEach(el => barMap.set(Number(el.dataset.band), el));
+    ov = {{
+      clipRect: svg.querySelector('#activeClipRect'),
+      hoverGuide: svg.querySelector('#hoverGuide'),
+      xhairV: svg.querySelector('#xhairV'),
+      xhairH: svg.querySelector('#xhairH'),
+      dotBad: svg.querySelector('#dotBad'),
+      dotHalo: svg.querySelector('#dotHalo'),
+      dotMain: svg.querySelector('#dotMain'),
+      yPillRect: svg.querySelector('#yPillRect'),
+      yPillTxt: svg.querySelector('#yPillTxt'),
+      xPillRect: svg.querySelector('#xPillRect'),
+      xPillTxt: svg.querySelector('#xPillTxt'),
+      xTicks: Array.from(svg.querySelectorAll('.x-tick')),
+      yTicks: Array.from(svg.querySelectorAll('.y-tick')),
+      hitArea: svg.querySelector('#hitArea'),
+      barMap,
+      lastBand: -1
+    }};
   }}
 
-  // Smoothly animated number transitions when switching shock values
-  let displayedDebt = 0, displayedPos = 0, animFrame = null;
-  function setShock(dropPct, animate = true) {{
-    const d = Math.max(0, Math.min(40, Math.round(dropPct)));
-    slider.value = d;
-    const pctFill = (d / 40) * 100;
-    slider.style.background = `linear-gradient(90deg, #f43f5e 0%, #f43f5e ${{pctFill}}%, #27272a ${{pctFill}}%)`;
-    presetBtns.forEach(b => b.classList.toggle('active', Number(b.dataset.drop) === d));
+  const hintTxt = document.getElementById('hintTxt');
+  const heroDebtEl = document.getElementById('heroDebt');
+  const heroDropEl = document.getElementById('heroDrop');
+  const hudPosEl = document.getElementById('hudPos');
+  const hudShareEl = document.getElementById('hudShare');
+  const hudWaveEl = document.getElementById('hudWave');
+  const hudBadEl = document.getElementById('hudBad');
 
-    const pt = CURVE[d];
-    document.getElementById('heroDrop').textContent = (d === 0 ? '0%' : '-' + d + '%');
-    renderSvg(d);
-
-    if (!animate) {{
-      displayedDebt = pt.riskDebt;
-      displayedPos = pt.atRisk;
-      document.getElementById('heroDebt').textContent = fmtUsd(pt.riskDebt);
-      document.getElementById('heroSub').innerHTML =
-        `<strong>${{fmtInt(pt.atRisk)}}</strong> positions &lt; 1.00 HF &middot; <strong>${{pt.sharePct.toFixed(1)}}%</strong> of market debt &middot; <strong>${{fmtUsd(pt.badDebt)}}</strong> LB bad debt`;
-      return;
-    }}
-
-    if (animFrame) cancelAnimationFrame(animFrame);
-    const startDebt = displayedDebt, startPos = displayedPos;
-    const targetDebt = pt.riskDebt, targetPos = pt.atRisk;
-    const t0 = performance.now(), dur = 240;
-
-    function tick(now) {{
-      const k = Math.min(1, (now - t0) / dur);
-      const ease = 1 - Math.pow(1 - k, 3);
-      displayedDebt = startDebt + (targetDebt - startDebt) * ease;
-      displayedPos = startPos + (targetPos - startPos) * ease;
-      document.getElementById('heroDebt').textContent = fmtUsd(displayedDebt);
-      document.getElementById('heroSub').innerHTML =
-        `<strong>${{fmtInt(displayedPos)}}</strong> positions &lt; 1.00 HF &middot; <strong>${{pt.sharePct.toFixed(1)}}%</strong> of market debt &middot; <strong>${{fmtUsd(pt.badDebt)}}</strong> LB bad debt`;
-      if (k < 1) animFrame = requestAnimationFrame(tick);
-    }}
-    animFrame = requestAnimationFrame(tick);
-  }}
-
+  let selectedDrop = Math.max(0, Math.min(MAX_DROP, Number(slider.value) || 10));
+  let visualDrop = selectedDrop;
   let dragging = false;
-  function scrubFromEvent(ev) {{
-    const rect = svg.getBoundingClientRect();
-    const svgX = (ev.clientX - rect.left) * (W / rect.width);
-    const pct = ((svgX - PAD_L) / CW) * 40;
-    setShock(pct, false);
-  }}
-  svg.addEventListener('pointerdown', ev => {{ dragging = true; svg.setPointerCapture(ev.pointerId); scrubFromEvent(ev); }});
-  svg.addEventListener('pointermove', ev => {{ if (dragging) scrubFromEvent(ev); }});
-  svg.addEventListener('pointerup', () => {{ dragging = false; }});
+  let sliderActive = false;
+  let rafId = null;
 
-  slider.addEventListener('input', e => setShock(Number(e.target.value), false));
-  presetBtns.forEach(btn => btn.addEventListener('click', () => setShock(Number(btn.dataset.drop), true)));
-  setShock(Number(slider.value), false);
+  function syncSliderVisual(d) {{
+    const pctFill = (d / MAX_DROP) * 100;
+    if (!sliderActive) slider.value = (Math.round(d * 2) / 2).toFixed(1);
+    slider.style.background = `linear-gradient(90deg, #f43f5e 0%, #f43f5e ${{pctFill.toFixed(2)}}%, #27272a ${{pctFill.toFixed(2)}}%)`;
+  }}
+
+  function drawFrame(d) {{
+    const pt = sampleCurve(d);
+    const cx = xOf(d);
+    const cy = yOf(pt.riskDebt);
+    const cyBad = yOf(pt.badDebt);
+    const dropLbl = fmtDrop(d);
+
+    ov.clipRect.setAttribute('width', Math.max(0, cx - PAD_L).toFixed(1));
+    ov.xhairV.setAttribute('x1', cx.toFixed(1));
+    ov.xhairV.setAttribute('x2', cx.toFixed(1));
+    ov.xhairH.setAttribute('y1', cy.toFixed(1));
+    ov.xhairH.setAttribute('y2', cy.toFixed(1));
+    ov.dotHalo.setAttribute('cx', cx.toFixed(1));
+    ov.dotHalo.setAttribute('cy', cy.toFixed(1));
+    ov.dotMain.setAttribute('cx', cx.toFixed(1));
+    ov.dotMain.setAttribute('cy', cy.toFixed(1));
+
+    if (pt.badDebt > 0.5) {{
+      ov.dotBad.setAttribute('cx', cx.toFixed(1));
+      ov.dotBad.setAttribute('cy', cyBad.toFixed(1));
+      ov.dotBad.setAttribute('opacity', '1');
+    }} else {{
+      ov.dotBad.setAttribute('opacity', '0');
+    }}
+
+    // Active Y-axis pill + hide colliding static Y-axis ticks
+    const pillY = Math.max(PAD_T, Math.min(PAD_T + CH - 20, cy - 10));
+    const pillYCenter = pillY + 10;
+    ov.yPillRect.setAttribute('y', pillY.toFixed(1));
+    ov.yPillTxt.setAttribute('y', (pillY + 14).toFixed(1));
+    ov.yPillTxt.textContent = fmtUsd(pt.riskDebt);
+    for (let i = 0; i < ov.yTicks.length; i++) {{
+      const ty = Number(ov.yTicks[i].dataset.y);
+      ov.yTicks[i].setAttribute('opacity', Math.abs(ty - pillYCenter) < 16 ? '0' : '1');
+    }}
+
+    // Active X-axis pill + hide colliding static X-axis ticks
+    const pillX = Math.max(PAD_L, Math.min(W - PAD_R - 48, cx - 24));
+    const pillXCenter = pillX + 24;
+    ov.xPillRect.setAttribute('x', pillX.toFixed(1));
+    ov.xPillTxt.setAttribute('x', pillXCenter.toFixed(1));
+    ov.xPillTxt.textContent = dropLbl;
+    for (let i = 0; i < ov.xTicks.length; i++) {{
+      const tx = Number(ov.xTicks[i].dataset.x);
+      ov.xTicks[i].setAttribute('opacity', Math.abs(tx - pillXCenter) < 36 ? '0' : '1');
+    }}
+
+    const band = Math.max(1, Math.min(MAX_DROP, Math.ceil(d)));
+    if (band !== ov.lastBand) {{
+      if (ov.barMap.has(ov.lastBand)) ov.barMap.get(ov.lastBand).setAttribute('fill', 'rgba(244,63,94,0.17)');
+      if (d >= 0.05 && ov.barMap.has(band)) ov.barMap.get(band).setAttribute('fill', 'rgba(251,113,133,0.52)');
+      ov.lastBand = d >= 0.05 ? band : -1;
+    }}
+
+    // Single source of truth for headline, HUD strip, status line, and slider
+    if (!sliderActive) syncSliderVisual(d);
+    presetBtns.forEach(b => b.classList.toggle('active', Math.abs(Number(b.dataset.drop) - selectedDrop) < 0.15));
+
+    heroDropEl.textContent = dropLbl;
+    heroDebtEl.textContent = fmtUsd(pt.riskDebt);
+    hudPosEl.textContent = fmtInt(pt.atRisk);
+    hudShareEl.textContent = pt.sharePct.toFixed(1) + '%';
+    hudWaveEl.textContent = '+' + fmtUsd(pt.waveDebt);
+    hudBadEl.textContent = fmtUsd(pt.badDebt);
+    hintTxt.textContent = 'Selected ' + dropLbl + ' · Click or drag chart, or use slider below';
+  }}
+
+  function ensureAnim() {{
+    if (rafId !== null) return;
+    function step() {{
+      const diff = selectedDrop - visualDrop;
+      if (Math.abs(diff) < 0.02) {{
+        visualDrop = selectedDrop;
+        drawFrame(visualDrop);
+        rafId = null;
+        return;
+      }}
+      visualDrop += diff * 0.22;
+      drawFrame(visualDrop);
+      rafId = requestAnimationFrame(step);
+    }}
+    rafId = requestAnimationFrame(step);
+  }}
+
+  function setShock(dropPct) {{
+    selectedDrop = Math.max(0, Math.min(MAX_DROP, Math.round(dropPct * 2) / 2));
+    ensureAnim();
+  }}
+
+  function dropFromEvent(ev) {{
+    const rect = ov.hitArea.getBoundingClientRect();
+    if (rect.width <= 0) return selectedDrop;
+    const ratio = (ev.clientX - rect.left) / rect.width;
+    return Math.max(0, Math.min(MAX_DROP, ratio * MAX_DROP));
+  }}
+
+  buildChartStatic();
+  drawFrame(visualDrop);
+
+  // Click or drag moves & locks the active point; plain hover only draws a subtle guide line
+  ov.hitArea.addEventListener('pointerdown', ev => {{
+    dragging = true;
+    ov.hoverGuide.setAttribute('opacity', '0');
+    ov.hitArea.setPointerCapture(ev.pointerId);
+    setShock(dropFromEvent(ev));
+  }});
+  ov.hitArea.addEventListener('pointermove', ev => {{
+    const d = dropFromEvent(ev);
+    if (dragging) {{
+      setShock(d);
+    }} else {{
+      const gx = xOf(Math.round(d * 2) / 2).toFixed(1);
+      ov.hoverGuide.setAttribute('x1', gx);
+      ov.hoverGuide.setAttribute('x2', gx);
+      ov.hoverGuide.setAttribute('opacity', '1');
+    }}
+  }});
+  ov.hitArea.addEventListener('pointerleave', () => {{
+    ov.hoverGuide.setAttribute('opacity', '0');
+  }});
+  const endDrag = () => {{
+    dragging = false;
+  }};
+  ov.hitArea.addEventListener('pointerup', endDrag);
+  ov.hitArea.addEventListener('pointercancel', endDrag);
+
+  svg.addEventListener('keydown', ev => {{
+    const delta = ev.shiftKey ? 5 : 0.5;
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') {{
+      ev.preventDefault();
+      setShock(selectedDrop + delta);
+    }} else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') {{
+      ev.preventDefault();
+      setShock(selectedDrop - delta);
+    }}
+  }});
+
+  slider.addEventListener('pointerdown', () => {{ sliderActive = true; }});
+  slider.addEventListener('pointerup', () => {{ sliderActive = false; }});
+  slider.addEventListener('change', () => {{ sliderActive = false; }});
+  slider.addEventListener('input', e => {{
+    const v = Number(e.target.value);
+    syncSliderVisual(v);
+    setShock(v);
+  }});
+  presetBtns.forEach(btn => btn.addEventListener('click', () => setShock(Number(btn.dataset.drop))));
+
+  // 1-click JSON & CSV export directly from the dashboard (works both hosted & offline)
+  function downloadBlob(filename, content, mime) {{
+    const blob = new Blob([content], {{ type: mime }});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toastTxt.textContent = 'Exported ' + filename;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
+  }}
+
+  function slugMarket() {{
+    return String(REPORT_DATA.market_name || 'market').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  }}
+
+  document.getElementById('btnExportJson').addEventListener('click', () => {{
+    const curveExport = [];
+    for (let d = 0; d <= MAX_DROP; d += 0.5) {{
+      const pt = sampleCurve(d);
+      curveExport.push({{
+        drop_pct: Number(d.toFixed(1)),
+        positions_at_risk: Math.round(pt.atRisk),
+        debt_at_risk_usd: Number(pt.riskDebt.toFixed(2)),
+        share_of_market_debt_pct: Number(pt.sharePct.toFixed(2)),
+        new_liq_1pct_band_usd: Number(pt.waveDebt.toFixed(2)),
+        min_bad_debt_usd: Number(pt.badDebt.toFixed(2))
+      }});
+    }}
+    const payload = Object.assign({{}}, REPORT_DATA, {{
+      selected_stress_drop_pct: selectedDrop,
+      drawdown_curve: curveExport
+    }});
+    downloadBlob(`cusp-${{slugMarket()}}-slot-${{REPORT_DATA.slot || 'live'}}.json`, JSON.stringify(payload, null, 2), 'application/json');
+  }});
+
+  document.getElementById('btnExportCsv').addEventListener('click', () => {{
+    const rows = ['drop_pct,positions_at_risk,debt_at_risk_usd,share_of_market_debt_pct,new_liq_1pct_band_usd,min_bad_debt_usd'];
+    for (let d = 0; d <= MAX_DROP; d += 0.5) {{
+      const pt = sampleCurve(d);
+      rows.push([
+        (-d).toFixed(1),
+        Math.round(pt.atRisk),
+        pt.riskDebt.toFixed(2),
+        pt.sharePct.toFixed(2),
+        pt.waveDebt.toFixed(2),
+        pt.badDebt.toFixed(2)
+      ].join(','));
+    }}
+    downloadBlob(`cusp-${{slugMarket()}}-drawdown-curve.csv`, rows.join('\n') + '\n', 'text/csv;charset=utf-8');
+  }});
+
+  document.getElementById('btnExportPosCsv').addEventListener('click', () => {{
+    const list = Array.isArray(REPORT_DATA.top_risky_positions) ? REPORT_DATA.top_risky_positions : [];
+    const rows = ['pubkey,owner,elevation_group,deposited_usd,debt_usd,health_factor,ltv_pct,bad_debt_usd,status'];
+    for (const p of list) {{
+      rows.push([
+        p.pubkey,
+        p.owner,
+        p.elevation_group,
+        Number(p.deposited_usd).toFixed(2),
+        Number(p.debt_usd).toFixed(2),
+        Number(p.health_factor).toFixed(4),
+        Number(p.ltv_pct).toFixed(2),
+        Number(p.bad_debt_usd).toFixed(2),
+        p.status
+      ].join(','));
+    }}
+    downloadBlob(`cusp-${{slugMarket()}}-top-risk-positions.csv`, rows.join('\n') + '\n', 'text/csv;charset=utf-8');
+  }});
 </script>
 </body>
 </html>
@@ -1533,12 +1993,14 @@ pub fn render_html_dashboard(report: &RiskReport, all_positions: &[PositionRisk]
         cache_banner = cache_banner,
         init_drop = report.stress_test.collateral_drop_pct.round() as u32,
         depth_rows = depth_rows,
+        depth_insight = depth_insight,
         res_count = report.reserves.len(),
         reserve_rows = reserve_rows,
         top_count = report.top_risky_positions.len(),
         mode_th = mode_th,
         pos_rows = pos_rows,
         positions_json = positions_json,
+        report_json = report_json,
     )
 }
 

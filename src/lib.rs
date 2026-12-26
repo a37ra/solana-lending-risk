@@ -29,6 +29,7 @@ pub struct RiskReport {
     pub top_risky_positions: Vec<PositionRisk>,
     pub stress_test: StressTestResult,
     pub stress_ladder: Vec<StressTestResult>,
+    pub depeg_pct: f64,
     pub exclude_emode: bool,
     pub excluded_emode_positions: usize,
 }

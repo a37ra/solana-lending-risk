@@ -3,6 +3,7 @@
 *.pdb
 *.json
 !tests/fixtures/*.json
+!docs/snapshot.json
 .env
 .env.*
 .DS_Store

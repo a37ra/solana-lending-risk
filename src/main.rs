@@ -371,6 +371,7 @@ fn main() -> Result<()> {
         top_risky_positions,
         stress_test,
         stress_ladder,
+        depeg_pct: cli.depeg_pct,
         exclude_emode: cli.exclude_emode,
         excluded_emode_positions,
     };
@@ -857,6 +858,7 @@ mod tests {
             top_risky_positions: vec![],
             stress_test: run_stress_test(&[], 100.0, 10.0),
             stress_ladder: vec![],
+            depeg_pct: 0.0,
             exclude_emode: false,
             excluded_emode_positions: 0,
         };
